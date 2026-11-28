@@ -306,6 +306,20 @@ def call_openai_compatible(base_url: str, api_key: str, prompt: str) -> str:
     return response.json()["choices"][0]["message"]["content"]
 
 
+TAVILY_EXCLUDE_DOMAINS = [
+    "tavily.com",
+    "linkedin.com",
+    "facebook.com",
+    "instagram.com",
+    "tiktok.com",
+    "reddit.com",
+    "x.com",
+    "twitter.com",
+    "youtube.com",
+    "pinterest.com",
+]
+
+
 def search_tavily(query: str) -> str:
     if not CURRENT_TAVILY_KEY:
         return "Error: TAVILY_API_KEY not configured."
@@ -318,6 +332,9 @@ def search_tavily(query: str) -> str:
         "api_key": CURRENT_TAVILY_KEY,
         "query": query,
         "search_depth": "basic",
+        "topic": "news",
+        "days": 5,
+        "exclude_domains": TAVILY_EXCLUDE_DOMAINS,
         "include_answer": True,
         "max_results": 3,
     }
@@ -333,9 +350,10 @@ def search_tavily(query: str) -> str:
         if answer:
             snippets.append(f"Summary: {answer[:250]}")
         for r in results[:3]:
+            pub = r.get("published_date") or "undated"
             title = r.get("title", "")
             content = (r.get("content") or "")[:200]
-            snippets.append(f"- {title}: {content}")
+            snippets.append(f"- [{pub}] {title}: {content}")
         return "\n".join(snippets) if snippets else "No results found."
     except Exception as e:
         logging.error(f"[{BOT_NAME}] Tavily search failed: {e}")

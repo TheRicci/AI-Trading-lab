@@ -52,6 +52,20 @@ def lambda_handler(event, context):
 
 # ── Tavily flow searches ────────────────────────────────────────────
 
+TAVILY_EXCLUDE_DOMAINS = [
+    "tavily.com",
+    "linkedin.com",
+    "facebook.com",
+    "instagram.com",
+    "tiktok.com",
+    "reddit.com",
+    "x.com",
+    "twitter.com",
+    "youtube.com",
+    "pinterest.com",
+]
+
+
 def _tavily_search(query):
     if not TAVILY_KEY:
         return {"query": query, "summary": "TAVILY_KEY not configured",
@@ -63,6 +77,9 @@ def _tavily_search(query):
                 "api_key": TAVILY_KEY,
                 "query": query,
                 "search_depth": "basic",
+                "topic": "news",
+                "days": 5,
+                "exclude_domains": TAVILY_EXCLUDE_DOMAINS,
                 "include_answer": True,
                 "max_results": 3,
             },
@@ -74,8 +91,9 @@ def _tavily_search(query):
         data = r.json()
         mentions = []
         for res in data.get("results", [])[:3]:
+            pub = res.get("published_date") or "undated"
             content = (res.get("content") or "")[:250]
-            mentions.append(f"{res.get('title', '')}: {content}")
+            mentions.append(f"[{pub}] {res.get('title', '')}: {content}")
         return {
             "query": query,
             "summary": (data.get("answer") or "")[:500],
