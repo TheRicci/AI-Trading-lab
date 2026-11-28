@@ -1315,24 +1315,48 @@ def _build_signal_context():
             signal_context += "\n\n=== OPTIONS FLOW SIGNAL DATA (pre-scraped) ===\n"
             signal_context += f"Date: {flow_data.get('date', 'unknown')}\n"
             signal_context += f"Aggregate Put/Call Ratio: {flow_data.get('aggregate_put_call_ratio', 'N/A')}\n"
+            cboe_ratios = flow_data.get("cboe_market_ratios") or {}
+            if cboe_ratios:
+                parts = [f"{k}={v}" for k, v in cboe_ratios.items() if any(w in k for w in ("TOTAL", "EQUITY", "INDEX", "VIX", "SPX"))]
+                if parts:
+                    signal_context += "CBOE Market Ratios: " + ", ".join(parts) + "\n"
             sentiment = flow_data.get("market_sentiment", {})
             if sentiment:
                 signal_context += f"Market Direction: {sentiment.get('overall_direction', 'unknown')}\n"
-                signal_context += f"Total Call Vol: {sentiment.get('total_call_volume', 0):,} | Total Put Vol: {sentiment.get('total_put_volume', 0):,}\n"
+                signal_context += (
+                    f"Total Call Vol: {sentiment.get('total_call_volume', 0):,} "
+                    f"(${sentiment.get('total_call_premium_usd', 0):,}) | "
+                    f"Total Put Vol: {sentiment.get('total_put_volume', 0):,} "
+                    f"(${sentiment.get('total_put_premium_usd', 0):,})\n"
+                )
             if flow_data.get("ticker_flow"):
-                signal_context += "Notable ticker flow:\n"
-                for tf in flow_data["ticker_flow"][:10]:
+                signal_context += "Notable ticker flow (sorted by unusual dollar premium):\n"
+                for tf in flow_data["ticker_flow"][:12]:
+                    extras = []
+                    if tf.get("spot_price") is not None:
+                        extras.append(f"spot=${tf['spot_price']}")
+                    if tf.get("iv30") is not None:
+                        chg = tf.get("iv30_change_pct")
+                        extras.append(f"IV30={tf['iv30']}%" + (f" ({chg:+.1f}%)" if chg is not None else ""))
+                    if tf.get("net_gex_millions") is not None:
+                        extras.append(f"NetGEX=${tf['net_gex_millions']:+.1f}M")
+                    if tf.get("call_wall") or tf.get("put_wall"):
+                        extras.append(f"Walls(P={tf.get('put_wall')}/C={tf.get('call_wall')})")
+                    if tf.get("finra_short_pct") is not None:
+                        extras.append(f"FINRA_Short={tf['finra_short_pct']}%")
+                    extra_str = (" | " + ", ".join(extras)) if extras else ""
                     signal_context += (
-                        f"  - {tf.get('ticker', '?')}: Calls={tf.get('total_call_volume', 0):,}, "
-                        f"Puts={tf.get('total_put_volume', 0):,}, "
-                        f"P/C={tf.get('ticker_pc_ratio', 0):.2f}\n"
+                        f"  - {tf.get('ticker', '?')}: Calls={tf.get('total_call_volume', 0):,} (${tf.get('call_premium_usd', 0):,}), "
+                        f"Puts={tf.get('total_put_volume', 0):,} (${tf.get('put_premium_usd', 0):,}), "
+                        f"P/C={tf.get('ticker_pc_ratio', 0):.2f}{extra_str}\n"
                     )
                     for vs in tf.get("volume_spikes", [])[:3]:
+                        notional_str = f" (~${vs['notional_usd']:,})" if vs.get("notional_usd") else ""
                         signal_context += (
-                            f"    SPIKE: {vs.get('type', '?')} {vs.get('strike', '?')} "
+                            f"    SPIKE: {vs.get('type', '?')} ${vs.get('strike', '?')} "
                             f"exp={vs.get('expiry', '?')} vol={vs.get('volume', 0):,} "
                             f"vs OI={vs.get('open_interest', 0):,} "
-                            f"({vs.get('vol_oi_ratio', 0):.1f}x)\n"
+                            f"({vs.get('vol_oi_ratio', 0):.1f}x){notional_str}\n"
                         )
             if flow_data.get("tavily_flow_intel"):
                 for ti in flow_data["tavily_flow_intel"][:3]:
