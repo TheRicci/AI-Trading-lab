@@ -249,6 +249,20 @@ def post_with_retry(url, headers=None, json_body=None, timeout=60, max_retries=4
 
 # ── LLM provider dispatch ──────────────────────────────────────────
 
+TAVILY_EXCLUDE_DOMAINS = [
+    "tavily.com",
+    "linkedin.com",
+    "facebook.com",
+    "instagram.com",
+    "tiktok.com",
+    "reddit.com",
+    "x.com",
+    "twitter.com",
+    "youtube.com",
+    "pinterest.com",
+]
+
+
 def search_tavily(query):
     if not CURRENT_TAVILY_KEY:
         return "Error: TAVILY_API_KEY not configured."
@@ -260,6 +274,9 @@ def search_tavily(query):
         "api_key": CURRENT_TAVILY_KEY,
         "query": query,
         "search_depth": "basic",
+        "topic": "news",
+        "days": 5,
+        "exclude_domains": TAVILY_EXCLUDE_DOMAINS,
         "include_answer": True,
         "max_results": 3,
     }
@@ -274,9 +291,10 @@ def search_tavily(query):
         if answer:
             snippets.append(f"Summary: {answer[:250]}")
         for r in results[:3]:
+            pub = r.get("published_date") or "undated"
             title = r.get("title", "")
             content = (r.get("content") or "")[:200]
-            snippets.append(f"- {title}: {content}")
+            snippets.append(f"- [{pub}] {title}: {content}")
         return "\n".join(snippets) if snippets else "No results found."
     except Exception as e:
         logger.error(f"[{BOT_NAME}] Tavily search failed: {e}")

@@ -1,6 +1,7 @@
 """
-Fed Scraper — pre-fetches Federal Reserve Board member speeches and
-commentary, caches a structured JSON summary in S3 for the trading bots.
+Fed Scraper — pre-fetches Federal Reserve Board & FOMC member speeches,
+official monetary policy press releases, and FinancialJuice Fed headlines,
+caching a merged daily JSON summary in S3 for the trading bots.
 Runs every 2 hours during US market hours via EventBridge Scheduler.
 """
 import json
@@ -8,10 +9,12 @@ import os
 import logging
 import re
 import time
+import xml.etree.ElementTree as ET
 from datetime import datetime, timezone
 
 import boto3
 import requests
+from botocore.exceptions import ClientError
 
 logger = logging.getLogger()
 logger.setLevel(logging.INFO)
@@ -19,13 +22,44 @@ logger.setLevel(logging.INFO)
 S3_BUCKET = os.environ.get("S3_SIGNAL_BUCKET", "")
 TAVILY_KEY = os.environ.get("TAVILY_RESEARCH_API_KEY", "")
 
-# Current FOMC members — update at the start of each calendar year when
-# the regional-president rotation changes.
+# All 19 FOMC participants (7 Board of Governors + 12 Regional Fed Presidents)
+# Update at the start of each calendar year or on leadership changes.
 FED_MEMBERS = [
-    "Jerome Powell", "Philip Jefferson", "Michael Barr", "Lisa Cook",
-    "Adriana Kugler", "Christopher Waller", "Michelle Bowman",
-    "John Williams",   # NY Fed — permanent voter
-    "Susan Collins", "Austan Goolsbee", "Alberto Musalem", "Jeff Schmid",
+    # Board of Governors (7)
+    "Kevin Warsh",          # Chair (took office May 2026)
+    "Philip Jefferson",     # Vice Chair
+    "Michelle Bowman",      # Vice Chair for Supervision
+    "Michael Barr",         # Governor
+    "Lisa Cook",            # Governor
+    "Jerome Powell",        # Governor (former Chair)
+    "Christopher Waller",   # Governor
+    # Regional Federal Reserve Bank Presidents (12)
+    "John Williams",        # New York (permanent voter)
+    "Susan Collins",        # Boston
+    "Anna Paulson",         # Philadelphia
+    "Beth Hammack",         # Cleveland
+    "Thomas Barkin",        # Richmond
+    "Cheryl Venable",       # Atlanta (Interim)
+    "Austan Goolsbee",      # Chicago
+    "Alberto Musalem",      # St. Louis
+    "Neel Kashkari",        # Minneapolis
+    "Jeffrey Schmid",       # Kansas City
+    "Lorie Logan",          # Dallas
+    "Mary Daly",            # San Francisco
+]
+
+TAVILY_EXCLUDE_DOMAINS = [
+    "tavily.com",
+    "linkedin.com",
+    "facebook.com",
+    "instagram.com",
+    "tiktok.com",
+    "reddit.com",
+    "x.com",
+    "twitter.com",
+    "youtube.com",
+    "pinterest.com",
+    "albert.io",
 ]
 
 USER_AGENT = (
@@ -37,95 +71,125 @@ USER_AGENT = (
 # ── Lambda entry point ───────────────────────────────────────────────
 
 def lambda_handler(event, context):
-    speeches = scrape_fed_speeches()
+    speeches = scrape_fed_rss()
+    fj_headlines = scrape_financialjuice_rss()
     tavily_results = run_tavily_searches()
-    signal = build_signal(speeches, tavily_results)
+
+    existing = load_existing_from_s3()
+    signal = build_signal(speeches, fj_headlines, tavily_results, existing=existing)
     key = write_to_s3(signal)
-    logger.info(f"Fed signal written to s3://{S3_BUCKET}/{key} — "
-                f"{len(speeches)} speeches, {len(tavily_results)} tavily results")
+    logger.info(
+        f"Fed signal written to s3://{S3_BUCKET}/{key} — "
+        f"{len(signal['speeches'])} speeches, "
+        f"{len(signal['financialjuice_headlines'])} FJ headlines, "
+        f"{len(tavily_results)} tavily results"
+    )
     return {"statusCode": 200, "body": json.dumps({
-        "scraped_speeches": len(speeches),
+        "scraped_speeches": len(signal["speeches"]),
+        "financialjuice_headlines": len(signal["financialjuice_headlines"]),
         "tavily_results": len(tavily_results),
         "s3_key": key,
     })}
 
 
-# ── Scrape federalreserve.gov ────────────────────────────────────────
+# ── Official Federal Reserve RSS feeds ───────────────────────────────
 
-def scrape_fed_speeches():
-    """Pull recent speech metadata from the Fed's public speeches page."""
+def _parse_rss_items(url):
+    """Fetch an RSS URL and return list of (title, pub_date, link, description)."""
+    r = requests.get(url, headers={"User-Agent": USER_AGENT}, timeout=15)
+    if not r.ok:
+        logger.warning(f"RSS {url} returned HTTP {r.status_code}")
+        return []
+    raw = r.content.lstrip(b"\xef\xbb\xbf \t\r\n")
+    root = ET.fromstring(raw)
+    out = []
+    for it in root.findall(".//item"):
+        out.append((
+            (it.findtext("title") or "").strip(),
+            (it.findtext("pubDate") or "").strip(),
+            (it.findtext("link") or "").strip(),
+            (it.findtext("description") or "").strip(),
+        ))
+    return out
+
+
+def scrape_fed_rss():
+    """Pull recent speeches and FOMC press releases from official Fed RSS feeds."""
     speeches = []
     try:
-        url = "https://www.federalreserve.gov/newsevents/speeches.htm"
-        r = requests.get(url, headers={"User-Agent": USER_AGENT}, timeout=15)
-        if not r.ok:
-            logger.warning(f"Fed speeches page returned {r.status_code}")
-            return speeches
-
-        html = r.text
-        # The page lists speeches in <div class="row"> blocks with links
-        # and date spans.  We use a broad regex to grab title+url pairs
-        # near recognisable date strings (e.g. "November 24, 2026").
-        pattern = re.compile(
-            r'<a[^>]+href="(/newsevents/speech/[^"]+)"[^>]*>([^<]+)</a>'
-            r'.*?'
-            r'(\w+ \d{1,2}, \d{4})',
-            re.DOTALL,
-        )
-        for m in pattern.finditer(html):
-            path, title, date_str = m.group(1), m.group(2).strip(), m.group(3).strip()
-            # Identify speaker from title or surrounding text
-            speaker = _identify_speaker(title + " " + m.group(0))
+        for title, pub_date, link, desc in _parse_rss_items(
+            "https://www.federalreserve.gov/feeds/speeches.xml"
+        )[:15]:
+            speaker = _identify_speaker(f"{title} {desc}")
             speeches.append({
                 "speaker": speaker or "Unknown",
                 "title": title,
-                "date": date_str,
-                "url": f"https://www.federalreserve.gov{path}",
-                "source": "federalreserve.gov",
+                "date": pub_date,
+                "url": link,
+                "source": "federalreserve.gov/feeds/speeches.xml",
             })
     except Exception as e:
-        logger.error(f"Failed to scrape Fed speeches: {e}")
+        logger.error(f"Failed to parse Fed speeches RSS: {e}")
 
-    # Also check the press-releases page for FOMC statements
     try:
-        url2 = "https://www.federalreserve.gov/newsevents/pressreleases.htm"
-        r2 = requests.get(url2, headers={"User-Agent": USER_AGENT}, timeout=15)
-        if r2.ok:
-            fomc_pattern = re.compile(
-                r'<a[^>]+href="(/newsevents/pressreleases/monetary\d+[^"]*)"[^>]*>'
-                r'([^<]+)</a>.*?(\w+ \d{1,2}, \d{4})',
-                re.DOTALL,
-            )
-            for m in fomc_pattern.finditer(r2.text):
-                speeches.append({
-                    "speaker": "FOMC",
-                    "title": m.group(2).strip(),
-                    "date": m.group(3).strip(),
-                    "url": f"https://www.federalreserve.gov{m.group(1)}",
-                    "source": "federalreserve.gov/pressreleases",
-                })
+        for title, pub_date, link, _ in _parse_rss_items(
+            "https://www.federalreserve.gov/feeds/press_monetary.xml"
+        )[:10]:
+            speeches.append({
+                "speaker": "FOMC",
+                "title": title,
+                "date": pub_date,
+                "url": link,
+                "source": "federalreserve.gov/feeds/press_monetary.xml",
+            })
     except Exception as e:
-        logger.warning(f"Failed to scrape FOMC press releases: {e}")
+        logger.warning(f"Failed to parse Fed monetary RSS: {e}")
 
-    return speeches[:20]  # cap to avoid bloating the signal file
+    return speeches[:25]
 
 
 def _identify_speaker(text):
-    """Try to match a Fed member's name in the given text."""
+    """Match a Fed member's full name or word-bounded last name in text."""
+    lower = text.lower()
     for name in FED_MEMBERS:
-        if name.lower() in text.lower():
+        if name.lower() in lower:
             return name
-        # Also check last name only
+    for name in FED_MEMBERS:
         last = name.split()[-1]
-        if last.lower() in text.lower():
+        if re.search(rf"\b{re.escape(last)}\b", text, re.IGNORECASE):
             return name
     return None
 
 
-# ── Tavily searches ──────────────────────────────────────────────────
+# ── FinancialJuice RSS feed ──────────────────────────────────────────
+
+def scrape_financialjuice_rss():
+    """Pull real-time Fed / FOMC / Fed-member headlines from FinancialJuice RSS."""
+    headlines = []
+    try:
+        items = _parse_rss_items("https://www.financialjuice.com/feed.ashx?xy=rss")
+        member_lasts = [m.split()[-1] for m in FED_MEMBERS]
+        member_pat = re.compile(
+            r"\b(" + "|".join(re.escape(last) for last in member_lasts) + r")\b",
+            re.IGNORECASE,
+        )
+        fed_pat = re.compile(
+            r"\b(fed's|fomc|federal reserve|fed funds|beige book|jackson hole)\b",
+            re.IGNORECASE,
+        )
+        for title, pub_date, _, _ in items:
+            clean_title = re.sub(r"^FinancialJuice:\s*", "", title).strip()
+            if fed_pat.search(clean_title) or member_pat.search(clean_title):
+                headlines.append(f"[{pub_date}] {clean_title}")
+    except Exception as e:
+        logger.error(f"Failed to parse FinancialJuice RSS: {e}")
+    return headlines
+
+
+# ── Tavily searches (news-filtered, 1 credit each) ───────────────────
 
 def _tavily_search(query):
-    """Run a single Tavily search and return structured results."""
+    """Run a single fresh-news Tavily search and return structured results."""
     if not TAVILY_KEY:
         return {"query": query, "summary": "TAVILY_KEY not configured", "snippets": []}
     try:
@@ -135,6 +199,9 @@ def _tavily_search(query):
                 "api_key": TAVILY_KEY,
                 "query": query,
                 "search_depth": "basic",
+                "topic": "news",
+                "days": 5,
+                "exclude_domains": TAVILY_EXCLUDE_DOMAINS,
                 "include_answer": True,
                 "max_results": 3,
             },
@@ -145,7 +212,8 @@ def _tavily_search(query):
         data = r.json()
         snippets = []
         for res in data.get("results", [])[:3]:
-            snippets.append(f"{res.get('title', '')}: {(res.get('content') or '')[:200]}")
+            pub = res.get("published_date") or "undated"
+            snippets.append(f"[{pub}] {res.get('title', '')}: {(res.get('content') or '')[:200]}")
         return {
             "query": query,
             "summary": (data.get("answer") or "")[:500],
@@ -159,53 +227,94 @@ def run_tavily_searches():
     now = datetime.now(timezone.utc)
     month_year = now.strftime("%B %Y")
     queries = [
-        "Federal Reserve speech today hawkish dovish interest rates",
-        f"FOMC member statement monetary policy inflation {month_year}",
-        "site:financialjuice.com Federal Reserve",
+        "Federal Reserve Kevin Warsh FOMC interest rates monetary policy",
+        f"Federal Reserve speech hawkish dovish inflation {month_year}",
     ]
     results = []
     for q in queries:
         results.append(_tavily_search(q))
-        time.sleep(0.3)  # small courtesy delay
+        time.sleep(0.3)
     return results
 
 
-# ── Build + write signal ─────────────────────────────────────────────
+# ── Build + merge + write signal ─────────────────────────────────────
 
-def build_signal(speeches, tavily_results):
+def _dedupe_speeches(new_speeches, old_speeches):
+    seen = set()
+    merged = []
+    for s in new_speeches + old_speeches:
+        key = s.get("url") or s.get("title")
+        if key and key not in seen:
+            seen.add(key)
+            merged.append(s)
+    return merged[:30]
+
+
+def _dedupe_lines(new_lines, old_lines):
+    seen = set()
+    merged = []
+    for line in new_lines + old_lines:
+        if line and line not in seen:
+            seen.add(line)
+            merged.append(line)
+    return merged[:50]
+
+
+def build_signal(speeches, fj_headlines, tavily_results, existing=None):
     now = datetime.now(timezone.utc)
-    # Extract FinancialJuice-specific results
-    fj_headlines = []
-    general_summaries = []
-    for tr in tavily_results:
-        if "financialjuice" in tr.get("query", "").lower():
-            fj_headlines.extend(tr.get("snippets", []))
-        else:
-            general_summaries.append(tr)
+    existing = existing or {}
 
-    # Which members were mentioned
+    merged_speeches = _dedupe_speeches(speeches, existing.get("speeches", []))
+    merged_fj = _dedupe_lines(fj_headlines, existing.get("financialjuice_headlines", []))
+
     all_text = " ".join(
-        [s.get("title", "") for s in speeches]
+        [s.get("title", "") for s in merged_speeches]
+        + merged_fj
         + [tr.get("summary", "") for tr in tavily_results]
     )
-    mentioned = [m for m in FED_MEMBERS if m.lower() in all_text.lower()]
+    mentioned = []
+    for m in FED_MEMBERS:
+        last = m.split()[-1]
+        if m.lower() in all_text.lower() or re.search(rf"\b{re.escape(last)}\b", all_text, re.IGNORECASE):
+            mentioned.append(m)
 
     return {
         "date": now.strftime("%Y-%m-%d"),
         "scraped_at": now.strftime("%Y-%m-%dT%H:%M:%SZ"),
-        "speeches": speeches,
+        "speeches": merged_speeches,
         "fomc_headlines": [
-            s["title"] for s in speeches if s.get("speaker") == "FOMC"
+            s["title"] for s in merged_speeches if s.get("speaker") == "FOMC"
         ],
-        "tavily_summaries": general_summaries,
-        "financialjuice_headlines": fj_headlines,
-        "members_mentioned": list(set(mentioned)),
+        "tavily_summaries": tavily_results,
+        "financialjuice_headlines": merged_fj,
+        "members_mentioned": sorted(set(mentioned)),
     }
 
 
-def write_to_s3(signal):
+def _today_s3_key():
     today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
-    key = f"fed_signals/{today}.json"
+    return f"fed_signals/{today}.json"
+
+
+def load_existing_from_s3():
+    if not S3_BUCKET:
+        return {}
+    s3 = boto3.client("s3")
+    try:
+        obj = s3.get_object(Bucket=S3_BUCKET, Key=_today_s3_key())
+        return json.loads(obj["Body"].read().decode("utf-8"))
+    except ClientError as e:
+        if e.response.get("Error", {}).get("Code") in ("NoSuchKey", "404"):
+            return {}
+        logger.warning(f"Could not load existing S3 signal: {e}")
+        return {}
+    except Exception as e:
+        logger.warning(f"Could not parse existing S3 signal: {e}")
+        return {}
+
+
+def write_to_s3(signal):
+    key = _today_s3_key()
     s3 = boto3.client("s3")
     s3.put_object(
         Bucket=S3_BUCKET,
