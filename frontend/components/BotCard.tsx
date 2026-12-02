@@ -1,7 +1,7 @@
 "use client";
 
 import { motion } from "framer-motion";
-import { botColorFor, MODEL_SHORT, MODEL_PROVIDER_LABEL, strategyFromBotName } from "@/lib/types";
+import { botColorFor, botDisplayName, isCloseSessionBot, MODEL_SHORT, strategyFromBotName } from "@/lib/types";
 import type { Bot } from "@/lib/types";
 
 export function BotCard({
@@ -21,8 +21,9 @@ export function BotCard({
   const up        = pnl >= 0;
 
   const color         = botColorFor(bot.botName);
+  const displayName   = botDisplayName(bot.botName);
   const modelShort    = MODEL_SHORT[bot.llmModel] ?? bot.llmModel;
-  const providerLabel = MODEL_PROVIDER_LABEL[bot.llmModel] ?? bot.llmProvider;
+  const isClose       = isCloseSessionBot(bot.botName);
 
   // Classify positions
   const positionEntries = Object.entries(bot.positions ?? {});
@@ -46,14 +47,24 @@ export function BotCard({
 
   // Center-origin P&L bar logic & "Portfolio" row
   const netUnrealized = positionEntries.reduce((sum, [, p]) => sum + (p.unrealizedPnl || 0), 0);
-  const netUnrealizedPct = (netUnrealized / value) * 100;
+  const netUnrealizedPct = value > 0 ? (netUnrealized / value) * 100 : 0;
   const netUp = netUnrealized >= 0;
-  
-  // Scale max visual swing to 5% of current portfolio value (so a 5% unrealized swing fills half the bar)
-  const maxSwing = value * 0.05; 
-  const clampedUnrealized = Math.max(Math.min(netUnrealized, maxSwing), -maxSwing);
-  const barWidthPct = maxSwing > 0 ? (Math.abs(clampedUnrealized) / maxSwing) * 50 : 0;
-  const barLeftPct = netUp ? 50 : 50 - barWidthPct;
+
+  // Dollar-weighted win vs loss ratio across the bot's open positions:
+  // all winning -> +100% (full right green), all losing -> -100% (full left red),
+  // mixed -> (wins - losses) / (wins + losses) proportional from center.
+  const totalWins = positionEntries.reduce((sum, [, p]) => {
+    const posPnl = p.unrealizedPnl || 0;
+    return posPnl > 0 ? sum + posPnl : sum;
+  }, 0);
+  const totalLosses = positionEntries.reduce((sum, [, p]) => {
+    const posPnl = p.unrealizedPnl || 0;
+    return posPnl < 0 ? sum + Math.abs(posPnl) : sum;
+  }, 0);
+  const totalGrossPnl = totalWins + totalLosses;
+  const pnlRatio = totalGrossPnl > 0 ? (totalWins - totalLosses) / totalGrossPnl : 0;
+  const barWidthPct = Math.abs(pnlRatio) * 50;
+  const barLeftPct = pnlRatio >= 0 ? 50 : 50 - barWidthPct;
 
   return (
     <motion.div
@@ -64,27 +75,27 @@ export function BotCard({
       className="card bot-card mb-2 p-4 pl-5 transition-colors duration-150 hover:bg-surface-hi"
       style={{ borderLeftColor: color }}
     >
-      {/* Row 1: model name + session badge + rank */}
+      {/* Row 1: bot name + session badge + rank */}
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
           <div className="flex items-center gap-2">
             <span className="num text-[13px] font-semibold truncate leading-tight" style={{ color }}>
-              {modelShort}
+              {displayName}
             </span>
             <span
               className={`font-mono text-[9px] px-1.5 py-0.5 rounded border uppercase tracking-wider ${
-                bot.botName.startsWith("close")
+                isClose
                   ? "border-amber-500/30 text-amber-400 bg-amber-500/10"
                   : "border-sky-500/30 text-sky-400 bg-sky-500/10"
               }`}
             >
-              {bot.botName.startsWith("close") ? "Close" : "Open"}
+              {isClose ? "Close" : "Open"}
             </span>
           </div>
           <div className="flex items-center gap-1.5 font-mono text-[9px] tracking-[0.08em] uppercase text-dim mt-0.5">
             <span>{strategyFromBotName(bot.botName)}</span>
             <span>·</span>
-            <span>{providerLabel}</span>
+            <span>{modelShort}</span>
           </div>
         </div>
         <span className={`rank-badge flex-shrink-0 ${rank === 1 ? "rank-badge-1" : "rank-badge-n"}`}>
@@ -221,7 +232,14 @@ export function BotCard({
       </div>
 
       {/* Center-origin P&L Bar */}
-      <div className="mt-3 relative h-[3px] rounded-full bg-border overflow-hidden">
+      <div
+        className="mt-3 relative h-[3px] rounded-full bg-border overflow-hidden"
+        title={
+          totalGrossPnl > 0
+            ? `Wins: +$${totalWins.toLocaleString("en-US", { maximumFractionDigits: 0 })} · Losses: -$${totalLosses.toLocaleString("en-US", { maximumFractionDigits: 0 })} · Net: ${netUp ? "+" : "-"}$${Math.abs(netUnrealized).toLocaleString("en-US", { maximumFractionDigits: 0 })}`
+            : "No open position P&L"
+        }
+      >
         {/* Center tick mark */}
         <div className="absolute left-1/2 top-0 bottom-0 w-[1px] bg-surface-hi z-10" />
         <motion.div

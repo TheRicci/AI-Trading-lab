@@ -63,11 +63,12 @@ variable "bots" {
     provider-specific model string.
   EOT
   type = map(object({
-    strategy_prompt  = string
-    starting_cash    = number
-    llm_provider     = string
-    llm_model        = string
-    allowed_sessions = list(string)
+    strategy_prompt          = string
+    starting_cash            = number
+    llm_provider             = string
+    llm_model                = string
+    allowed_sessions         = list(string)
+    schedule_offset_minutes  = optional(number, 0)
   }))
 
   default = {
@@ -106,10 +107,11 @@ variable "bots" {
         POSITION SIZING: Allocate 20-40% of free cash per high-conviction trade. Maximum 3 positions.
         IF NO CLEAR FED SIGNAL OR NO RECENT SPEECHES: STAY FLAT (CASH).
       EOT
-      starting_cash    = 100000
-      llm_provider     = "gemini"
-      llm_model        = "gemini-3.8-flash"
-      allowed_sessions = ["close"]
+      starting_cash            = 100000
+      llm_provider             = "gemini"
+      llm_model                = "gemini-3.8-flash"
+      allowed_sessions         = ["close"]
+      schedule_offset_minutes  = 0  # fed_gemini fires first at 19:30
     }
     fed_gptoss = {
       strategy_prompt = <<-EOT
@@ -145,10 +147,11 @@ variable "bots" {
         POSITION SIZING: Allocate 20-40% of free cash per high-conviction trade. Maximum 3 positions.
         IF NO CLEAR FED SIGNAL OR NO RECENT SPEECHES: STAY FLAT (CASH).
       EOT
-      starting_cash    = 100000
-      llm_provider     = "groq_tavily"
-      llm_model        = "openai/gpt-oss-120b"
-      allowed_sessions = ["close"]
+      starting_cash            = 100000
+      llm_provider             = "groq_tavily"
+      llm_model                = "openai/gpt-oss-120b"
+      allowed_sessions         = ["close"]
+      schedule_offset_minutes  = 0
     }
 
     # ── Options Flow Bots (2) ──────────────────────────────────────────
@@ -195,10 +198,11 @@ variable "bots" {
         CRITICAL: Flow data may be 15-30 minutes delayed on free tiers. The edge is in multi-day positioning, NOT intraday scalping.
         IF NO CLEAR FLOW SIGNAL OR CONFLICTING DATA: STAY FLAT (CASH).
       EOT
-      starting_cash    = 100000
-      llm_provider     = "gemini"
-      llm_model        = "gemini-3.8-flash"
-      allowed_sessions = ["close"]
+      starting_cash            = 100000
+      llm_provider             = "gemini"
+      llm_model                = "gemini-3.8-flash"
+      allowed_sessions         = ["close"]
+      schedule_offset_minutes  = 2  # flow_gemini fires at 19:32 (2 min after fed_gemini)
     }
     flow_qwen = {
       strategy_prompt = <<-EOT
@@ -243,10 +247,11 @@ variable "bots" {
         CRITICAL: Flow data may be 15-30 minutes delayed on free tiers. The edge is in multi-day positioning, NOT intraday scalping.
         IF NO CLEAR FLOW SIGNAL OR CONFLICTING DATA: STAY FLAT (CASH).
       EOT
-      starting_cash    = 100000
-      llm_provider     = "groq_tavily"
-      llm_model        = "qwen/qwen3.8-27b"
-      allowed_sessions = ["close"]
+      starting_cash            = 100000
+      llm_provider             = "groq_tavily"
+      llm_model                = "qwen/qwen3.8-27b"
+      allowed_sessions         = ["close"]
+      schedule_offset_minutes  = 0
     }
 
     # ── Confluence Bots (3) ────────────────────────────────────────────
@@ -282,10 +287,11 @@ variable "bots" {
         Maximum 2 positions. THE ENTIRE POINT IS PATIENCE. Be FLAT most of the time.
         IF SIGNALS DO NOT CLEARLY AGREE: STAY FLAT (CASH).
       EOT
-      starting_cash    = 100000
-      llm_provider     = "gemini"
-      llm_model        = "gemini-3.8-flash"
-      allowed_sessions = ["close"]
+      starting_cash            = 100000
+      llm_provider             = "gemini"
+      llm_model                = "gemini-3.8-flash"
+      allowed_sessions         = ["close"]
+      schedule_offset_minutes  = 4  # conf_gemini fires at 19:34 (4 min after fed_gemini)
     }
     conf_gptoss = {
       strategy_prompt = <<-EOT
@@ -319,10 +325,11 @@ variable "bots" {
         Maximum 2 positions. THE ENTIRE POINT IS PATIENCE. Be FLAT most of the time.
         IF SIGNALS DO NOT CLEARLY AGREE: STAY FLAT (CASH).
       EOT
-      starting_cash    = 100000
-      llm_provider     = "groq_tavily"
-      llm_model        = "openai/gpt-oss-120b"
-      allowed_sessions = ["close"]
+      starting_cash            = 100000
+      llm_provider             = "groq_tavily"
+      llm_model                = "openai/gpt-oss-120b"
+      allowed_sessions         = ["close"]
+      schedule_offset_minutes  = 0
     }
     conf_qwen = {
       strategy_prompt = <<-EOT
@@ -356,10 +363,11 @@ variable "bots" {
         Maximum 2 positions. THE ENTIRE POINT IS PATIENCE. Be FLAT most of the time.
         IF SIGNALS DO NOT CLEARLY AGREE: STAY FLAT (CASH).
       EOT
-      starting_cash    = 100000
-      llm_provider     = "groq_tavily"
-      llm_model        = "qwen/qwen3.8-27b"
-      allowed_sessions = ["close"]
+      starting_cash            = 100000
+      llm_provider             = "groq_tavily"
+      llm_model                = "qwen/qwen3.8-27b"
+      allowed_sessions         = ["close"]
+      schedule_offset_minutes  = 0
     }
   }
 }

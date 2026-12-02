@@ -56,8 +56,9 @@ resource "aws_lambda_permission" "flow_scraper_scheduler" {
 }
 
 # ── Bot close-session schedules ──────────────────────────────────────
-# One schedule per bot, all firing at 19:30 UTC (3:30 PM ET = 30 min
-# before close). Same DST caveat as the Azure timer triggers.
+# One schedule per bot. Gemini bots are staggered via schedule_offset_minutes
+# (fed_gemini=19:30, flow_gemini=19:32, conf_gemini=19:34) so they don't
+# all hit the free-tier Gemini quota simultaneously. Groq bots all use offset=0.
 resource "aws_scheduler_schedule" "bot_close" {
   for_each = var.bots
 
@@ -68,7 +69,7 @@ resource "aws_scheduler_schedule" "bot_close" {
     mode = "OFF"
   }
 
-  schedule_expression          = "cron(30 19 ? * MON-FRI *)"
+  schedule_expression          = "cron(${30 + each.value.schedule_offset_minutes} 19 ? * MON-FRI *)"
   schedule_expression_timezone = "UTC"
 
   target {

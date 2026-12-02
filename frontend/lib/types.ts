@@ -99,12 +99,19 @@ export interface AnalysisReport {
 }
 
 export const BOT_COLORS = [
-  "#8b8dff", // indigo
+  "#818cf8", // indigo
+  "#a855f7", // purple
+  "#38bdf8", // sky blue
   "#2dd4bf", // teal
-  "#f5a524", // gold
-  "#f472b6", // rose
-  "#60a5fa", // blue
+  "#f59e0b", // amber
+  "#f43f5e", // rose
+  "#facc15", // yellow
+  "#fb923c", // orange
+  "#22d3ee", // cyan
+  "#10b981", // emerald
+  "#e879f9", // fuchsia
   "#a3e635", // lime
+  "#f472b6", // pink
 ];
 
 export const BOT_SPECIFIC_COLORS: Record<string, string> = {
@@ -113,7 +120,14 @@ export const BOT_SPECIFIC_COLORS: Record<string, string> = {
   open_qwen:    "#38bdf8", // sky blue
   close_gemini: "#2dd4bf", // teal
   close_gptoss: "#f59e0b", // amber
-  close_qwen:   "#f43f5e", // rose/coral
+  close_qwen:   "#f43f5e", // rose
+  fed_gemini:   "#facc15", // yellow
+  fed_gptoss:   "#fb923c", // orange
+  flow_gemini:  "#22d3ee", // cyan
+  flow_qwen:    "#10b981", // emerald
+  conf_gemini:  "#e879f9", // fuchsia
+  conf_gptoss:  "#a3e635", // lime
+  conf_qwen:    "#f472b6", // pink
 };
 
 /** A stable color per bot, independent of its model provider. */
@@ -124,19 +138,30 @@ export function botColorFor(name: string): string {
   return BOT_COLORS[hash % BOT_COLORS.length];
 }
 
-/** Format clean display name for both open and close bots. */
+const BOT_DISPLAY_NAMES: Record<string, string> = {
+  open_gemini:  "Open Gemini",
+  open_gptoss:  "Open GPT-OSS",
+  open_qwen:    "Open Qwen",
+  close_gemini: "Close Gemini",
+  close_gptoss: "Close GPT-OSS",
+  close_qwen:   "Close Qwen",
+  fed_gemini:   "Fed Gemini",
+  fed_gptoss:   "Fed GPT-OSS",
+  flow_gemini:  "Flow Gemini",
+  flow_qwen:    "Flow Qwen",
+  conf_gemini:  "Conf Gemini",
+  conf_gptoss:  "Conf GPT-OSS",
+  conf_qwen:    "Conf Qwen",
+};
+
+/** Format clean display name for all bots. */
 export function botDisplayName(name: string): string {
-  if (name === "open_gemini")  return "Open Gemini";
-  if (name === "open_gptoss")  return "Open GPT-OSS";
-  if (name === "open_qwen")    return "Open Qwen";
-  if (name === "close_gemini") return "Close Gemini";
-  if (name === "close_gptoss") return "Close GPT-OSS";
-  if (name === "close_qwen")   return "Close Qwen";
+  if (BOT_DISPLAY_NAMES[name]) return BOT_DISPLAY_NAMES[name];
   const parts = name.split("_");
   if (parts.length === 2) {
-    const session = parts[0].charAt(0).toUpperCase() + parts[0].slice(1);
+    const prefix = parts[0].charAt(0).toUpperCase() + parts[0].slice(1);
     const model = parts[1].toUpperCase() === "GPTOSS" ? "GPT-OSS" : parts[1].charAt(0).toUpperCase() + parts[1].slice(1);
-    return `${session} ${model}`;
+    return `${prefix} ${model}`;
   }
   return name.replace(/_/g, " ");
 }
@@ -159,6 +184,7 @@ export const PROVIDER_HEX: Record<string, string> = {
 };
 
 export const MODEL_LABELS: Record<string, string> = {
+  "gemini-3.8-flash":            "Gemini 3.8 Flash",
   "gemini-3.6-flash":            "Gemini 3.6 Flash",
   "gemini-2.5-pro":              "Gemini 3.6 Flash",
   "gemini-2.5-flash":            "Gemini 2.5 Flash",
@@ -173,6 +199,7 @@ export const MODEL_LABELS: Record<string, string> = {
 
 /** Short model name without the provider suffix — for the card headline. */
 export const MODEL_SHORT: Record<string, string> = {
+  "gemini-3.8-flash":        "Gemini 3.8 Flash",
   "gemini-3.6-flash":        "Gemini 3.6 Flash",
   "gemini-2.5-pro":          "Gemini 3.6 Flash",
   "gemini-2.5-flash":        "Gemini 2.5 Flash",
@@ -187,6 +214,7 @@ export const MODEL_SHORT: Record<string, string> = {
 
 /** Provider sub-label shown below the model name, e.g. "Groq + Tavily". */
 export const MODEL_PROVIDER_LABEL: Record<string, string> = {
+  "gemini-3.8-flash":        "Google Gemini",
   "gemini-3.6-flash":        "Google Gemini",
   "gemini-2.5-pro":          "Google Gemini",
   "gemini-2.5-flash":        "Google Gemini",
@@ -200,6 +228,7 @@ export const MODEL_PROVIDER_LABEL: Record<string, string> = {
 };
 
 export const MODEL_HEX: Record<string, string> = {
+  "gemini-3.8-flash":            "#818cf8",
   "gemini-3.6-flash":            "#818cf8",
   "gemini-2.5-flash":            "#818cf8",
   "gemini-3.1-flash-lite":       "#818cf8",
@@ -212,18 +241,34 @@ export const MODEL_HEX: Record<string, string> = {
 };
 
 export const STRATEGY_LABELS: Record<string, string> = {
-  open: "Open · General",
+  open:         "Open · General",
   close_gemini: "Close · Catalyst Drift",
   close_gptoss: "Close · Macro Rotation",
-  close_qwen: "Close · Panic Reversal",
+  close_qwen:   "Close · Panic Reversal",
+  fed:          "Fed Sentiment",
+  flow:         "Options Flow",
+  conf:         "Fed + Flow Confluence",
 };
 
-/** Formats human-readable strategy badge for open and close bots. */
+/** Formats human-readable strategy badge for all bots. */
 export function strategyFromBotName(name: string): string {
-  if (name === "close_gemini") return "Close · Catalyst Drift";
-  if (name === "close_gptoss") return "Close · Macro Rotation";
-  if (name === "close_qwen")   return "Close · Panic Reversal";
-  if (name.startsWith("close_")) return "Close · Strategy";
-  if (name.startsWith("open_"))  return "Open · General";
+  if (name === "close_gemini") return "Catalyst Drift";
+  if (name === "close_gptoss") return "Macro Rotation";
+  if (name === "close_qwen")   return "Panic Reversal";
+  if (name.startsWith("close_")) return "Close Strategy";
+  if (name.startsWith("open_"))  return "General";
+  if (name.startsWith("fed_"))   return "Fed Sentiment";
+  if (name.startsWith("flow_"))  return "Options Flow";
+  if (name.startsWith("conf_"))  return "Confluence";
   return "General";
+}
+
+/** Whether a bot trades at market open or market close. */
+export function isCloseSessionBot(name: string): boolean {
+  return (
+    name.startsWith("close_") ||
+    name.startsWith("fed_") ||
+    name.startsWith("flow_") ||
+    name.startsWith("conf_")
+  );
 }

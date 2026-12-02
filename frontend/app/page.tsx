@@ -1,66 +1,53 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
-import { getLeaderboard, getPortfolioHistory, getTrades } from "@/lib/api";
-import { useWebPubSub } from "@/lib/useWebPubSub";
 import { StatusDot } from "@/components/StatusDot";
 import { Leaderboard } from "@/components/Leaderboard";
 import { PortfolioChart } from "@/components/PortfolioChart";
 import { LiveFeed } from "@/components/LiveFeed";
+import { useTradingFloor } from "@/components/TradingFloorProvider";
+import { TradingFloorSkeleton } from "@/components/TradingFloorSkeleton";
 import { botDisplayName } from "@/lib/types";
-import type { Bot, LiveTradeMessage, PortfolioHistoryByBot, Trade } from "@/lib/types";
 
 export default function TradingFloorPage() {
-  const [bots,    setBots]    = useState<Bot[]>([]);
-  const [trades,  setTrades]  = useState<Trade[]>([]);
-  const [history, setHistory] = useState<PortfolioHistoryByBot>({});
-  const [freshIds, setFreshIds] = useState<Set<string>>(new Set());
-  const [loadError, setLoadError] = useState(false);
-  const timers = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map());
+  const {
+    bots,
+    trades,
+    history,
+    freshIds,
+    loadError,
+    hasLoaded,
+    status,
+    feedPage,
+    setFeedPage,
+    retry,
+  } = useTradingFloor();
 
-  const loadAll = useCallback(async () => {
-    try {
-      const [b, t, h] = await Promise.all([getLeaderboard(), getTrades(), getPortfolioHistory()]);
-      setBots(b); setTrades(t); setHistory(h); setLoadError(false);
-    } catch { setLoadError(true); }
-  }, []);
+  if (!hasLoaded && !loadError) {
+    return <TradingFloorSkeleton status={status} />;
+  }
 
-  useEffect(() => {
-    loadAll();
-    const iv = setInterval(loadAll, 60_000);
-    return () => clearInterval(iv);
-  }, [loadAll]);
-
-  const handleLiveTrade = useCallback((trade: LiveTradeMessage) => {
-    setTrades((prev) => [trade, ...prev.filter((t) => t.id !== trade.id)]);
-    setFreshIds((prev) => new Set(prev).add(trade.id));
-    const timer = setTimeout(() => {
-      setFreshIds((prev) => { const n = new Set(prev); n.delete(trade.id); return n; });
-      timers.current.delete(trade.id);
-    }, 4000);
-    timers.current.set(trade.id, timer);
-    setTimeout(loadAll, 800);
-  }, [loadAll]);
-
-  const status = useWebPubSub(handleLiveTrade);
-
-  useEffect(() => () => { timers.current.forEach((t) => clearTimeout(t)); }, []);
+  if (loadError && !bots.length) {
+    return (
+      <div className="card p-8 text-center space-y-4">
+        <p className="font-mono text-[11px] text-dim">
+          Can&rsquo;t reach the API. Set <code className="text-amber">NEXT_PUBLIC_API_BASE</code> or{" "}
+          <code className="text-amber">NEXT_PUBLIC_MOCK=true</code>.
+        </p>
+        <button
+          type="button"
+          onClick={retry}
+          className="font-mono text-[11px] uppercase tracking-wider px-3 py-1.5 rounded border border-border hover:border-amber text-ink transition-colors"
+        >
+          Retry
+        </button>
+      </div>
+    );
+  }
 
   // Derived stats
   const totalCapital = bots.reduce((s, b) => s + (b.totalValue ?? b.cash), 0);
   const leader       = [...bots].sort((a, b) => (b.totalValue ?? b.cash) - (a.totalValue ?? a.cash))[0];
   const leaderPnl    = leader ? ((leader.totalValue ?? leader.cash) - (leader.startingCash ?? 100_000)) / (leader.startingCash ?? 100_000) * 100 : 0;
-
-  if (loadError && !bots.length) {
-    return (
-      <div className="card p-8 text-center">
-        <p className="font-mono text-[11px] text-dim">
-          Can&rsquo;t reach the API. Set <code className="text-amber">NEXT_PUBLIC_API_BASE</code> or{" "}
-          <code className="text-amber">NEXT_PUBLIC_MOCK=true</code>.
-        </p>
-      </div>
-    );
-  }
 
   return (
     <div>
@@ -120,7 +107,7 @@ export default function TradingFloorPage() {
               </div>
               <span className="num text-[12px] text-dim">{trades.length} decisions</span>
             </div>
-            <LiveFeed trades={trades} freshIds={freshIds} />
+            <LiveFeed trades={trades} freshIds={freshIds} page={feedPage} onPageChange={setFeedPage} />
           </div>
         </section>
       </div>
