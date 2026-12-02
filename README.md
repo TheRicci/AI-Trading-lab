@@ -1,149 +1,175 @@
-# AI trading bot sandbox (on Azure)
+# AI Trading Bots Sandbox (Azure + AWS)
 
-**The goal of this project is to experiment with AI capabilities in the stock market, the repository will continuously evolve as trading strategies, market analysis and AI integrations are refined.**
+**An experimental, Always-Free multi-cloud AI trading sandbox comparing 13 autonomous LLM agents across strategies, models, and live market data feeds.**
 
-Two loosely-coupled AI jobs, built on Azure's Always Free tier, using Terraform:
-
-1. **The bots** — three independent traders running the same open-ended prompt on three different models: `gemini-3.6-flash` (Google, with Tavily web search), `openai/gpt-oss-120b` on Groq (with Tavily web search tool calling), and `qwen/qwen3.8-27b` on Groq (with Tavily web search tool calling). The bots decide their positions at market open and 30 minutes before market close. They can take **long, short, or flat positions** and choose a **leverage multiplier from 1.0x (spot) to 10.0x (margin)**.
-2. **The daily analysis** — a standalone, public-facing analysis that scans broadly (any market) for situations where the market's reaction to news is disproportionate, identifying **asymmetries**. It generates both a 1-2 sentence executive thesis and a detailed, multi-paragraph Markdown investment report (~150-250 words) per setup.
+All 13 bots write trades and portfolio snapshots to a unified **Azure Cosmos DB** database, exposed by a cached HTTP API and a real-time dashboard.
 
 ---
 
-
-
-## How it fits together
+## Architecture
 
 ```mermaid
 flowchart TD
-    subgraph bots["Bots subsystem -- 3 open-ended models"]
-        DT["Daily timer<br/>open + 30m before close"] --> EG["Event Grid"]
-        EG --> B1["Gemini 3.6 Flash<br/>(Tavily Search)"]
-        EG --> B2["GPT-OSS 120B on Groq<br/>(Tavily Search API)"]
-        EG --> B3["Qwen 3.8 27B on Groq<br/>(Tavily Search API)"]
+    subgraph azure["Azure — Open & Close Strategists + Core Data"]
+        DT["Daily Timer<br/>NYSE holiday guard<br/>13:30 & 19:30 UTC"] --> EG["Event Grid"]
+        EG --> AZ_OPEN["Open Bots (3)<br/>open_gemini · open_gptoss · open_qwen"]
+        EG --> AZ_CLOSE["Close Strategists (3)<br/>close_gemini · close_gptoss · close_qwen"]
+        AR["Daily Analysis Report<br/>Asymmetry scan + thesis"] --> COSMOS
     end
 
-    subgraph report["Daily analysis -- standalone, public"]
-        AR["Daily scan, Gemini<br/>any market"] --> ARP[("Analyses")]
+    subgraph aws["AWS — Scrapers & Signal Bots"]
+        EB_FED["EventBridge (11,13,15,17,19 UTC)"] --> FED["fed-scraper<br/>Fed RSS · FinancialJuice · Tavily"]
+        EB_FLOW["EventBridge (12,14,16,18,20 UTC)"] --> FLOW["flow-scraper<br/>CBOE CDN · CBOE Stats · FINRA RegSHO"]
+        FED --> S3[("S3 Signals Bucket<br/>30-day lifecycle")]
+        FLOW --> S3
+        EB_BOTS["EventBridge (19:30–19:34 UTC)<br/>Staggered Gemini schedules"] --> AWS_BOTS["Signal Bots (7)<br/>Fed (2) · Flow (2) · Confluence (3)"]
+        S3 --> AWS_BOTS
     end
 
-    B1 --> TR[("Trades / Portfolio history")]
-    B2 --> TR
-    B3 --> TR
+    AZ_OPEN --> COSMOS[("Azure Cosmos DB<br/>Trades · PortfolioHistory · Analyses")]
+    AZ_CLOSE --> COSMOS
+    AWS_BOTS --> COSMOS
 
-    TR --> API["API function"]
-    ARP --> API
-    API --> FE["Terminal-style dashboard on Vercel: / and /analysis"]
+    COSMOS --> API["Azure API Function<br/>In-memory TTL + HTTP Cache-Control"]
+    API --> FE["Next.js Dashboard on Vercel<br/>/ and /analysis"]
 ```
-
-
 
 ---
 
+## The 13 Trading Bots
 
+Every bot starts with **$100,000** simulated cash, can go **long, short, or flat**, and chooses leverage from **1.0x (spot) up to 10.0x (margin)** (capped by each strategy's rules).
 
-## What's in this repo
+### Azure Functions (6 Bots — Event Grid)
 
-```
-terraform/     -- everything above, as one Terraform config
+| Bot | Session (UTC) | Provider / Model | Strategy |
+| :--- | :--- | :--- | :--- |
+| `open_gemini` | Open (`13:30`) | Gemini (`gemini-2.5-flash`) | Autonomous open-ended trader |
+| `open_gptoss` | Open (`13:30`) | Groq (`openai/gpt-oss-120b`) | Autonomous open-ended trader |
+| `open_qwen` | Open (`13:30`) | Groq (`qwen/qwen3.8-27b`) | Autonomous open-ended trader |
+| `close_gemini` | Close (`19:30`) | Gemini (`gemini-2.5-flash`) | Post-Earnings Announcement Drift (PEAD) & EOD catalyst accumulation |
+| `close_gptoss` | Close (`19:30`) | Groq (`openai/gpt-oss-120b`) | Macro regime & institutional sector rotation |
+| `close_qwen` | Close (`19:30`) | Groq (`qwen/qwen3.8-27b`) | EOD panic overreaction & sentiment reversal |
+
+### AWS Lambda (7 Bots — EventBridge Scheduler)
+
+| Bot | Schedule (UTC) | Provider / Model | Strategy |
+| :--- | :--- | :--- | :--- |
+| `fed_gemini` | `19:30` | Gemini (`gemini-3.8-flash`) | Federal Reserve & FOMC sentiment (pre-scraped Fed context) |
+| `fed_gptoss` | `19:30` | Groq (`openai/gpt-oss-120b`) | Federal Reserve & FOMC sentiment |
+| `flow_gemini` | `19:32` | Gemini (`gemini-3.8-flash`) | Institutional options flow, Vol/OI anomalies, GEX & P/C ratios |
+| `flow_qwen` | `19:30` | Groq (`qwen/qwen3.8-27b`) | Institutional options flow |
+| `conf_gemini` | `19:34` | Gemini (`gemini-3.8-flash`) | High-conviction confluence (trades only when Fed + Flow agree) |
+| `conf_gptoss` | `19:30` | Groq (`openai/gpt-oss-120b`) | High-conviction confluence (Fed + Flow) |
+| `conf_qwen` | `19:30` | Groq (`qwen/qwen3.8-27b`) | High-conviction confluence (Fed + Flow) |
+
+---
+
+## Pre-Scraped Signal Pipelines (AWS)
+
+To keep free-tier LLM and Tavily usage minimal, two dedicated AWS Lambda scrapers build daily JSON context files in S3 during US market hours:
+
+1. **`fed-scraper`** (`11, 13, 15, 17, 19 UTC` Mon–Fri):
+   - Official Federal Reserve RSS feeds (`speeches.xml`, `press_monetary.xml`)
+   - Real-time FinancialJuice RSS (`Fed's <Member>:` quotes) matched across all 19 FOMC participants
+   - Fresh Tavily news queries (`topic="news"`, `days=5`, social/profile domains excluded)
+   - Merges and deduplicates runs across the day into S3.
+2. **`flow-scraper`** (`12, 14, 16, 18, 20 UTC` Mon–Fri):
+   - **CBOE Delayed Options CDN** (with Yahoo Finance 2-step crumb fallback) scanning the top 20 liquid tickers for forward-expiry Vol/OI spikes, dollar-weighted notional, IV30, Net GEX, and Call/Put Walls
+   - **CBOE Daily Market Statistics** (Total, Equity, Index, ETP, VIX, SPX Put/Call ratios)
+   - **FINRA RegSHO Daily Short Sale Volume** (off-exchange short sale %)
+
+---
+
+## Multi-Market Execution, API & Caching
+
+- **Multi-Market Routing**: Each LLM decision outputs a `"type"` (`"stock"`, `"etf"`, `"crypto"`, `"forex"`, `"brazil"`), routing directly to **Finnhub** (US equities/ETFs), **Coinbase / Binance** (24/7 crypto), or **Yahoo Finance** (B3 `.SA`, forex `=X`, and fallback) to prevent cross-market ticker collisions.
+- **Execution Quote Boundary**: Trades only execute if the symbol resolves to a valid live quote. Holding is implicit; near-duplicate target notionals (within 2%) are ignored.
+- **API Caching (`functions/api`)**:
+  - **In-memory worker TTL cache**: `60s` for live ticker prices (`15s` negative cache for failed lookups), `300s` for candle histories, and `60s–300s` for pre-serialized endpoint JSON (`/leaderboard`, `/trades`, `/portfolio-history`, `/analysis`, `/analysis/dates`, `/analysis/outcomes`).
+  - **HTTP `Cache-Control`**: Responses include `public, max-age=..., stale-while-revalidate=...` and `X-Cache: HIT|MISS` headers so browser refreshes don't hammer Finnhub, Yahoo, Coinbase, or Cosmos DB. Append `?fresh=1` to bypass the endpoint cache. `/api/negotiate` remains uncached for Web PubSub tokens.
+
+---
+
+## Repository Structure
+
+```text
+terraform/               # Azure infra (Functions, Event Grid, Cosmos DB, Web PubSub)
+terraform-aws/           # AWS infra (Lambdas, S3 signal bucket, EventBridge Scheduler)
 functions/
-  daily-timer/     -- fires at open + 30m before close; the Event Grid publisher
-  analysis-report/ -- daily scan + asymmetries (thesis & detailed markdown reports)
-  bot/             -- portfolio-level agent, researches and chooses its own symbols, style, and leverage
-  api/             -- leaderboard, trades, portfolio history, daily analysis, Web PubSub negotiate
-frontend/      -- Next.js/TypeScript terminal-style dashboard (reference copy; the live deployment lives in a separate repo and may be ahead of what's here)
+  daily-timer/           # Azure timer trigger with NYSE holiday guard → Event Grid
+  bot/                   # Azure bot handler (6 open/close bots)
+  analysis-report/       # Daily market asymmetry report generator
+  api/                   # Cached REST API + Web PubSub negotiate
+functions-aws/
+  fed-scraper/           # Fed speeches, FinancialJuice RSS & Tavily news → S3
+  flow-scraper/          # CBOE options flow, market P/C ratios & FINRA RegSHO → S3
+  bot-aws/               # AWS Lambda bot handler (7 Fed/Flow/Confluence bots)
+scripts/
+  backtest.py            # Local multi-session backtester & analysis tester
+  publish_aws_bots.sh    # Package & deploy AWS Lambda code updates
+frontend/                # Reference Next.js/TypeScript dashboard
 ```
 
 ---
-
-
-
-## The LLM providers and strategy rules
-
-- **Google Gemini** — powers `open_gemini` (`gemini-3.6-flash`) with native Gemini function-calling for live Tavily web search, and also powers the daily analysis scan.
-- **OpenAI GPT-OSS** — powers `open_gptoss` (`openai/gpt-oss-120b` on Groq), dynamically performing live web research via Tavily's AI search API.
-- **Alibaba Qwen** — powers `open_qwen` (`qwen/qwen3.8-27b` on Groq), dynamically performing live web research via Tavily's AI search API.
-- **Position Decisions, Multi-Market Coverage & Leverage**:
-  - Each bot makes one portfolio-level decision per review. It can autonomously select assets across **US Equities & ETFs** (`NVDA`, `SPY`, etc.), **Brazilian B3 Equities** (`PETR4.SA`, `VALE3.SA`, etc.), **Cryptocurrencies in USD** (`BTC/USD`, `ETH/USD`, `SOL/USD`), and **Global Equities / Forex** (`EURUSD=X`, `GBPUSD=X`).
-  - The LLM outputs an `"type"` field per decision (`"stock"`, `"etf"`, `"crypto"`, `"forex"`, `"brazil"`) which is used to route the ticker to the correct price feed without guessing, preventing cross-market ticker collisions (e.g. NIO the stock vs NIO the crypto token).
-  - Powered by a unified, free multi-market data engine querying **Finnhub** (US), **Coinbase & Binance public APIs** (Crypto 24/7), and **Yahoo Finance chart API** (B3 & Global).
-  - Every open position is live-priced before the prompt. The model receives its complete holdings, cash balance, mark prices, and total net liquidation value.
-  - Bots choose a leverage multiplier from **1.0 (spot) up to 10.0 (leveraged margin)**.
-  - Sizing is calculated dynamically based on total net portfolio value with fractional support for crypto.
-- **The strategy stance**:
-  - The bots are open-ended. They can decide whether momentum, mean reversion, catalyst trading, valuation, or simply staying out is the right choice on a given day.
-  - **Holding is implicit** — if the LLM omits a ticker from its output, the position is kept as-is. Duplicate decisions that target the same notional exposure as the current position (within 2%) are silently discarded to prevent accidental rebalancing from LLM math hallucinations.
-
----
-
-
 
 ## Reliability & Resilience
 
-- **Exponential backoff**: All LLM API calls retry up to 6 times with exponential backoff (5s → 10s → 20s → 40s → 60s cap), recovering gracefully from transient 429 and 503 rate-limit spikes.
-- **Robust JSON parsing**: If an LLM outputs conversational text before or around its JSON decision, the backend strips the preamble and extracts the JSON array automatically.
-- **Timer catch-up disabled**: `useMonitor: false` is set on all timer triggers to prevent Azure from firing catch-up runs after a deploy or restart outside market hours.
-- **Legacy position recovery**: Positions saved before the `shares` field was introduced are automatically backfilled from `notional / entryPrice` at load time.
+- **NYSE Holiday Guard**: Both Azure `daily-timer` and AWS `bot-aws` skip runs on US market holidays using built-in observed-day & Easter/Good Friday calendar rules.
+- **Staggered Gemini Scheduling & Fast Quota Fallback**: AWS Gemini bots are staggered (`19:30`, `19:32`, `19:34 UTC`) to avoid simultaneous RPM spikes, fail over immediately on `429`/`503` quota errors without sleeping away Lambda time, and cascade across `gemini-3.8-flash` → `gemini-3.5-flash` → `gemini-3.1-flash-lite`.
+- **Fresh News Filtering**: All Tavily searches enforce `topic="news"`, `days=5`, and social/profile domain exclusions (`tavily.com`, `linkedin.com`, `x.com`, `reddit.com`, etc.).
+- **Backoff & JSON Recovery**: Automatic exponential backoff on transient rate limits and tolerant JSON extraction if an LLM wraps its decision in markdown or preamble.
 
 ---
 
+## Always Free Resource Audit
 
+### Azure
+| Resource | Always Free? | Notes |
+| :--- | :--- | :--- |
+| Resource Group | Yes | No charge |
+| Azure Functions (all apps) | Yes | 1M requests + 400,000 GB-s/month standing grant |
+| Event Grid | Yes | 100,000 ops/month free (~200/month used) |
+| Cosmos DB (`TradingBots`) | Yes | 1,000 RU/s + 25 GB standing free tier |
+| Web PubSub (`Free_F1`) | Yes | Standing free SKU |
+| Log Analytics / App Insights | Mostly | 5 GB ingestion/month free |
+| Storage Account | No | Pay-as-you-go backing store (a few cents/month) |
 
-## Always Free — the complete resource-by-resource audit
-
-
-| Resource                                  | Always Free? | Why                                                        |
-| ----------------------------------------- | ------------ | ---------------------------------------------------------- |
-| Resource Group                            | Yes          | No charge for the construct itself                         |
-| Functions (all 5 apps)                    | Yes          | 1M requests/month + 400,000 GB-s/month, standing grant     |
-| Event Grid topic + subscriptions          | Yes          | 100,000 operations/month; we use roughly 200/month         |
-| Cosmos DB (all 3 containers)              | Yes          | 1,000 RU/s + 25GB, one free account per subscription       |
-| Web PubSub                                | Yes          | `Free_F1` is a genuine standing SKU, not a 12-month trial  |
-| Log Analytics + App Insights              | Mostly       | 5GB ingestion/month free, then ~$2.30/GB                   |
-| Storage Account (Functions backing store) | No           | Pay-as-you-go from request one (a few cents/month at most) |
-
-
----
-
-
-
-## Technical Design Details
-
-- **Timing and drift**: Timer triggers run in UTC. Standard/Daylight saving transitions shift the actual ET market bell times by an hour; reviews run at 9:30am ET (13:30 UTC) and 3:30pm ET (19:30 UTC, 30 minutes before close).
-- **Execution quote boundary**: A bot may research any asset, but a trade only proceeds when its final symbol resolves to a usable live quote. This prevents paper trades from being recorded at invented or stale prices.
-- **Asset type routing**: Each LLM decision includes a `"type"` field. The backend uses it to route directly to the correct price feed (Finnhub for stocks/ETFs, Coinbase/Binance for crypto, Yahoo Finance for forex and B3) without heuristic guessing.
-- **Open CORS**: The Azure API allows wide-open origins (`*`) by default, allowing simple routing from dynamic Vercel deployments.
+### AWS
+| Resource | Always Free? | Notes |
+| :--- | :--- | :--- |
+| AWS Lambda (9 functions) | Yes | 1M requests + 400,000 GB-s/month always free |
+| EventBridge Scheduler | Yes | 14M invocations/month always free |
+| S3 (`trading-bots-signals-*`) | Minimal | Tiny daily JSONs with 30-day expiration lifecycle |
 
 ---
 
-## Local Backtesting & Simulation
+## Deployment & Local Testing
 
-You can test and backtest the bots and analysis function locally without deploying to Azure or requiring Cosmos DB / Web PubSub connections.
+### Deploy Changes
+- **Azure Functions**: Push to `main` to trigger GitHub Actions CI/CD (or update infra in `terraform/`).
+- **AWS Lambdas (code-only)**: Run from Git Bash:
+  ```bash
+  ./scripts/publish_aws_bots.sh        # all 9 Lambdas (or: bot | fed | flow)
+  ```
+- **AWS Infra / Prompts / Schedules**:
+  ```bash
+  terraform -chdir=terraform-aws apply
+  ```
 
-API keys are automatically discovered from `terraform/terraform.tfvars`, `functions/bot/local.settings.json`, or environment variables.
+### Local Backtesting & Simulation
+API keys are auto-discovered from `terraform/terraform.tfvars`, `functions/bot/local.settings.json`, or environment variables:
 
-### 1. Test a single bot
 ```bash
-# Run open_gemini for 4 sessions (2 trading days)
+# Test a single bot
 python scripts/backtest.py --bot open_gemini --sessions 4
 
-# Run open_gptoss (Groq + Tavily) and resume from previous state
+# Resume from saved state in scripts/backtest_state/
 python scripts/backtest.py --bot open_gptoss --sessions 6 --resume
 
-# Run open_qwen with verbose prompt/response logs
-python scripts/backtest.py --bot open_qwen --sessions 2 -v
-```
-
-### 2. Multi-Bot Competition
-Run all 3 bots side-by-side across N sessions and print a unified leaderboard:
-```bash
+# Run all bots side-by-side
 python scripts/backtest.py --bot all --sessions 4
-```
 
-### 3. Test Daily Market Analysis Report
-Generate and validate the Daily Market Analysis & Trade Ideas report locally:
-```bash
+# Test Daily Market Analysis report
 python scripts/backtest.py --test-analysis
 ```
-
-Portfolio state and trade logs are automatically saved to `scripts/backtest_state/`.
-
