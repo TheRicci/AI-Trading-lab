@@ -9,6 +9,8 @@ export type WsStatus = "connecting" | "live" | "polling" | "error";
 export function useWebPubSub(onTrade: (trade: LiveTradeMessage) => void): WsStatus {
   const [status, setStatus] = useState<WsStatus>(IS_MOCK ? "polling" : "connecting");
   const wsRef = useRef<WebSocket | null>(null);
+  const onTradeRef = useRef(onTrade);
+  onTradeRef.current = onTrade;
 
   useEffect(() => {
     if (IS_MOCK) {
@@ -28,14 +30,13 @@ export function useWebPubSub(onTrade: (trade: LiveTradeMessage) => void): WsStat
         ws.onmessage = (event) => {
           try {
             const msg = JSON.parse(event.data as string) as LiveTradeMessage;
-            if (msg.type === "trade") onTrade(msg);
+            if (msg.type === "trade") onTradeRef.current(msg);
           } catch { /* ignore malformed messages */ }
         };
       } catch { if (!cancelled) setStatus("polling"); }
     }
     connect();
     return () => { cancelled = true; wsRef.current?.close(); };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   return status;
 }

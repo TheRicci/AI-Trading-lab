@@ -211,14 +211,23 @@ def post_with_retry(url, headers=None, json_body=None, timeout=60, max_retries=4
                 try:
                     err_body = r.json()
                     err_msg = str(err_body.get("error", {}).get("message", ""))
-                    if "GenerateRequestsPerDay" in str(err_body) or (
-                        "RESOURCE_EXHAUSTED" in str(err_body) and "limit: 20" in str(err_body)
-                    ):
-                        logger.error(f"[{BOT_NAME}] Daily quota exhausted: {err_msg}")
-                        return r
                 except Exception:
-                    pass
+                    err_body = {}
 
+                # Quota/capacity errors — return immediately so call_gemini can
+                # try the next lighter model. Sleeping here wastes Lambda time and
+                # quota won't reset within a single Lambda invocation anyway.
+                quota_signals = (
+                    "GenerateRequestsPerDay", "RESOURCE_EXHAUSTED",
+                    "quota", "UNAVAILABLE", "high demand",
+                )
+                if any(sig in str(err_body) or sig.lower() in err_msg.lower()
+                       for sig in quota_signals):
+                    logger.warning(f"[{BOT_NAME}] Quota/capacity {r.status_code} — "
+                                   f"returning immediately for model fallback: {err_msg[:120]}")
+                    return r
+
+                # Transient server errors — back off and retry
                 wait = min(30.0, 3.0 * (2 ** attempt))
                 retry_after = r.headers.get("Retry-After")
                 if retry_after:
@@ -305,8 +314,16 @@ def call_gemini(prompt):
     key = (GEMINI_API_KEY or "").strip().strip('"').strip("'")
     primary_model = (BOT_LLM_MODEL or "gemini-3.8-flash").strip().strip('"').strip("'")
 
+    # Fallback chain: all confirmed working for this API key (checked 2026-11-30).
+    # On 429/503 (quota) we skip ALL remaining Gemini models and raise immediately
+    # rather than hammering the API — the quota window won't reset mid-run anyway.
+    _GEMINI_FALLBACKS = [
+        "gemini-3.8-flash",    # primary — highest capability on free tier
+        "gemini-3.5-flash",    # lighter, different quota bucket
+        "gemini-3.1-flash-lite",  # lightest, almost never quota-limited
+    ]
     candidate_models = [primary_model]
-    for alt in ["gemini-3.8-flash", "gemini-2.5-flash", "gemini-2.0-flash"]:
+    for alt in _GEMINI_FALLBACKS:
         if alt not in candidate_models:
             candidate_models.append(alt)
 
@@ -334,8 +351,11 @@ def call_gemini(prompt):
                 response = post_with_retry(url, json_body=body, timeout=60)
                 if not response.ok:
                     logger.warning(f"[{BOT_NAME}] Gemini error ({response.status_code}) on '{model}': {response.text[:200]}")
-                    if response.status_code in (429, 503) and model_idx < len(candidate_models) - 1:
-                        break
+                    if response.status_code in (429, 503):
+                        # Quota exhausted — try next lighter model in the fallback chain.
+                        # No point retrying same model; quota window won't reset mid-run.
+                        logger.warning(f"[{BOT_NAME}] Quota hit on '{model}', trying next fallback model...")
+                        break  # break inner turn loop → outer for-loop advances model_idx
                     response.raise_for_status()
 
                 data = response.json()

@@ -5,8 +5,20 @@ import { AnimatePresence, motion } from "framer-motion";
 import { FeedItem } from "./FeedItem";
 import type { Trade } from "@/lib/types";
 
-export function LiveFeed({ trades, freshIds }: { trades: Trade[]; freshIds: Set<string> }) {
-  const [page, setPage] = useState(0);
+export function LiveFeed({
+  trades,
+  freshIds,
+  page: controlledPage,
+  onPageChange,
+}: {
+  trades: Trade[];
+  freshIds: Set<string>;
+  page?: number;
+  onPageChange?: (page: number | ((prev: number) => number)) => void;
+}) {
+  const [internalPage, setInternalPage] = useState(0);
+  const page = controlledPage ?? internalPage;
+  const setPage = onPageChange ?? setInternalPage;
   const [pageSize, setPageSize] = useState(15);
   const containerRef = useRef<HTMLDivElement>(null);
 

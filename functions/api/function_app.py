@@ -4,6 +4,7 @@ import os
 import json
 import datetime
 import re
+import threading
 import time
 import requests
 from azure.cosmos import CosmosClient
@@ -28,9 +29,69 @@ webpubsub_client = WebPubSubServiceClient.from_connection_string(
     WEBPUBSUB_CONNECTION_STRING, hub="tradingbots"
 )
 
+# ── In-memory TTL cache (per warm Azure Function worker) ────────────────────
+# Prevents repeated Finnhub / Yahoo / Coinbase / Cosmos DB calls when users
+# refresh the dashboard or when multiple bots hold the same ticker.
+_CACHE_LOCK = threading.Lock()
+_CACHE: dict[str, tuple[float, object]] = {}
+
+_PRICE_TTL_SEC = 60.0
+_PRICE_NEG_TTL_SEC = 15.0
+_CANDLE_TTL_SEC = 300.0
+_LEADERBOARD_TTL_SEC = 60.0
+_TRADES_TTL_SEC = 60.0
+_HISTORY_TTL_SEC = 120.0
+_ANALYSIS_TTL_SEC = 300.0
+_OUTCOMES_TTL_SEC = 120.0
+
+
+def _cache_get(key: str, ttl_seconds: float):
+    now = time.monotonic()
+    with _CACHE_LOCK:
+        entry = _CACHE.get(key)
+        if entry and (now - entry[0]) < ttl_seconds:
+            return True, entry[1]
+    return False, None
+
+
+def _cache_set(key: str, value) -> None:
+    now = time.monotonic()
+    with _CACHE_LOCK:
+        if len(_CACHE) > 500:
+            expired = [k for k, (ts, _) in _CACHE.items() if (now - ts) > 600.0]
+            for k in expired:
+                _CACHE.pop(k, None)
+        _CACHE[key] = (now, value)
+
+
+def _json_response(
+    payload,
+    *,
+    status_code: int = 200,
+    max_age: int = 30,
+    swr: int = 60,
+    cache_status: str = "MISS",
+    extra_headers: dict | None = None,
+) -> func.HttpResponse:
+    body = payload if isinstance(payload, str) else json.dumps(payload)
+    resp = func.HttpResponse(body, mimetype="application/json", status_code=status_code)
+    if status_code == 200 and max_age > 0:
+        resp.headers["Cache-Control"] = f"public, max-age={max_age}, stale-while-revalidate={swr}"
+    else:
+        resp.headers["Cache-Control"] = "no-store"
+    resp.headers["X-Cache"] = cache_status
+    if extra_headers:
+        for k, v in extra_headers.items():
+            resp.headers[k] = v
+    return resp
+
+
+def _is_fresh_requested(req: func.HttpRequest) -> bool:
+    return str(req.params.get("fresh") or "").strip().lower() in ("1", "true", "yes")
+
 
 def fetch_live_price(ticker: str, asset_type: str | None = None) -> float | None:
-    """Fetch a live price for a single ticker.
+    """Fetch a live price for a single ticker (with short in-memory TTL cache).
 
     asset_type is the stored 'assetType' field from the position:
       'stock' | 'etf' | 'brazil' | 'forex' | 'crypto'
@@ -44,6 +105,23 @@ def fetch_live_price(ticker: str, asset_type: str | None = None) -> float | None
     """
     clean = ticker.upper().strip()
     t = str(asset_type or "").strip().lower()
+    cache_key = f"price:{clean}:{t}"
+
+    hit, cached = _cache_get(cache_key, _PRICE_TTL_SEC)
+    if hit:
+        if cached is not None:
+            return cached
+        # Negative cache uses a shorter TTL so transient blips recover quickly
+        neg_hit, _ = _cache_get(cache_key, _PRICE_NEG_TTL_SEC)
+        if neg_hit:
+            return None
+
+    price = _fetch_live_price_uncached(ticker, clean, t)
+    _cache_set(cache_key, price)
+    return price
+
+
+def _fetch_live_price_uncached(ticker: str, clean: str, t: str) -> float | None:
 
     # Only query Coinbase when we know (or strongly suspect) the asset is crypto.
     # Never do this for stocks/ETFs/forex/brazil — single-letter tickers like
@@ -128,6 +206,18 @@ def _latest_portfolio_snapshots() -> list:
 
 @app.route(route="leaderboard", methods=["GET"])
 def leaderboard(req: func.HttpRequest) -> func.HttpResponse:
+    cache_key = "resp:leaderboard"
+    if not _is_fresh_requested(req):
+        hit, cached_body = _cache_get(cache_key, _LEADERBOARD_TTL_SEC)
+        if hit:
+            return _json_response(
+                cached_body,
+                max_age=30,
+                swr=60,
+                cache_status="HIT",
+                extra_headers={"X-API-Version": "2026-11-12-v3"},
+            )
+
     items = _latest_portfolio_snapshots()
     result = []
     for p in items:
@@ -204,9 +294,15 @@ def leaderboard(req: func.HttpRequest) -> func.HttpResponse:
             "totalRealizedPnlCumulative": p.get("totalRealizedPnlCumulative"),
             "api_version":                "2026-11-12-v3",
         })
-    response = func.HttpResponse(json.dumps(result), mimetype="application/json")
-    response.headers["X-API-Version"] = "2026-11-12-v3"
-    return response
+    body = json.dumps(result)
+    _cache_set(cache_key, body)
+    return _json_response(
+        body,
+        max_age=30,
+        swr=60,
+        cache_status="MISS",
+        extra_headers={"X-API-Version": "2026-11-12-v3"},
+    )
 
 
 @app.route(route="trades", methods=["GET"])
@@ -217,6 +313,12 @@ def recent_trades(req: func.HttpRequest) -> func.HttpResponse:
     except (ValueError, TypeError):
         limit = 250
 
+    cache_key = f"resp:trades:{bot or 'all'}:{limit}"
+    if not _is_fresh_requested(req):
+        hit, cached_body = _cache_get(cache_key, _TRADES_TTL_SEC)
+        if hit:
+            return _json_response(cached_body, max_age=30, swr=60, cache_status="HIT")
+
     if bot:
         query = f"SELECT * FROM c WHERE c.botName = @bot ORDER BY c.timestamp DESC OFFSET 0 LIMIT {limit}"
         params = [{"name": "@bot", "value": bot}]
@@ -224,13 +326,21 @@ def recent_trades(req: func.HttpRequest) -> func.HttpResponse:
         query = f"SELECT * FROM c ORDER BY c.timestamp DESC OFFSET 0 LIMIT {limit}"
         params = []
     items = list(trades.query_items(query=query, parameters=params, enable_cross_partition_query=True))
-    return func.HttpResponse(json.dumps(items), mimetype="application/json")
+    body = json.dumps(items)
+    _cache_set(cache_key, body)
+    return _json_response(body, max_age=30, swr=60, cache_status="MISS")
 
 
 @app.route(route="portfolio-history", methods=["GET"])
 def portfolio_history(req: func.HttpRequest) -> func.HttpResponse:
     # Returns every bot's history in one call, grouped by bot name, so the
     # frontend can plot them as separate lines on one comparison chart.
+    cache_key = "resp:portfolio_history"
+    if not _is_fresh_requested(req):
+        hit, cached_body = _cache_get(cache_key, _HISTORY_TTL_SEC)
+        if hit:
+            return _json_response(cached_body, max_age=60, swr=120, cache_status="HIT")
+
     query = "SELECT c.botName, c.totalValue, c.timestamp FROM c ORDER BY c.timestamp ASC"
     items = list(history.query_items(query=query, enable_cross_partition_query=True))
 
@@ -240,12 +350,20 @@ def portfolio_history(req: func.HttpRequest) -> func.HttpResponse:
             "timestamp": item["timestamp"],
             "totalValue": item["totalValue"],
         })
-    return func.HttpResponse(json.dumps(grouped), mimetype="application/json")
+    body = json.dumps(grouped)
+    _cache_set(cache_key, body)
+    return _json_response(body, max_age=60, swr=120, cache_status="MISS")
 
 
 @app.route(route="analysis", methods=["GET"])
 def analysis(req: func.HttpRequest) -> func.HttpResponse:
     date_param = req.params.get("date") or datetime.date.today().isoformat()
+    cache_key = f"resp:analysis:{date_param}"
+    if not _is_fresh_requested(req):
+        hit, cached_body = _cache_get(cache_key, _ANALYSIS_TTL_SEC)
+        if hit:
+            return _json_response(cached_body, max_age=120, swr=300, cache_status="HIT")
+
     try:
         # Query by reportDate to get all models for this date
         query = "SELECT * FROM c WHERE c.reportDate = @date"
@@ -253,10 +371,11 @@ def analysis(req: func.HttpRequest) -> func.HttpResponse:
         items = list(analyses.query_items(query=query, parameters=params, enable_cross_partition_query=True))
 
         if not items:
-            return func.HttpResponse(
-                json.dumps({"reportDate": date_param, "overview": "", "ideas": [], "notFound": True}),
-                mimetype="application/json",
+            return _json_response(
+                {"reportDate": date_param, "overview": "", "ideas": [], "notFound": True},
                 status_code=404,
+                max_age=0,
+                cache_status="MISS",
             )
 
         # Group them into a dictionary by provider
@@ -265,21 +384,32 @@ def analysis(req: func.HttpRequest) -> func.HttpResponse:
             provider = item.get("provider") or item.get("model", "unknown")
             result[provider] = item
 
-        return func.HttpResponse(json.dumps(result), mimetype="application/json")
+        body = json.dumps(result)
+        _cache_set(cache_key, body)
+        return _json_response(body, max_age=120, swr=300, cache_status="MISS")
     except Exception as e:
         logging.error(f"Error reading analysis for {date_param}: {e}")
-        return func.HttpResponse(
-            json.dumps({"reportDate": date_param, "overview": "", "ideas": [], "notFound": True}),
-            mimetype="application/json",
+        return _json_response(
+            {"reportDate": date_param, "overview": "", "ideas": [], "notFound": True},
             status_code=404,
+            max_age=0,
+            cache_status="MISS",
         )
 
 
 @app.route(route="analysis/dates", methods=["GET"])
 def analysis_dates(req: func.HttpRequest) -> func.HttpResponse:
+    cache_key = "resp:analysis_dates"
+    if not _is_fresh_requested(req):
+        hit, cached_body = _cache_get(cache_key, _ANALYSIS_TTL_SEC)
+        if hit:
+            return _json_response(cached_body, max_age=120, swr=300, cache_status="HIT")
+
     query = "SELECT DISTINCT VALUE c.reportDate FROM c ORDER BY c.reportDate DESC"
     dates = list(analyses.query_items(query=query, enable_cross_partition_query=True))
-    return func.HttpResponse(json.dumps(dates), mimetype="application/json")
+    body = json.dumps(dates)
+    _cache_set(cache_key, body)
+    return _json_response(body, max_age=120, swr=300, cache_status="MISS")
 
 
 @app.route(route="analysis/outcomes", methods=["GET"])
@@ -291,15 +421,21 @@ def analysis_outcomes(req: func.HttpRequest) -> func.HttpResponse:
     more sessions pass, without a second scheduled write pipeline.
     """
     date_param = req.params.get("date") or datetime.date.today().isoformat()
+    cache_key = f"resp:outcomes:{date_param}"
+    if not _is_fresh_requested(req):
+        hit, cached_body = _cache_get(cache_key, _OUTCOMES_TTL_SEC)
+        if hit:
+            return _json_response(cached_body, max_age=60, swr=120, cache_status="HIT")
+
     try:
         query = "SELECT * FROM c WHERE c.reportDate = @date"
         params = [{"name": "@date", "value": date_param}]
         items = list(analyses.query_items(query=query, parameters=params, enable_cross_partition_query=True))
 
         if not items:
-            return func.HttpResponse(json.dumps([]), mimetype="application/json", status_code=404)
+            return _json_response([], status_code=404, max_age=0, cache_status="MISS")
     except Exception:
-        return func.HttpResponse(json.dumps([]), mimetype="application/json", status_code=404)
+        return _json_response([], status_code=404, max_age=0, cache_status="MISS")
 
     outcomes = []
     seen_tickers = set()
@@ -313,10 +449,24 @@ def analysis_outcomes(req: func.HttpRequest) -> func.HttpResponse:
                 outcomes.append({"ticker_or_asset": ticker, "history": []})
                 continue
             outcomes.append(build_outcome(ticker, date_param, idea.get("price_at_analysis")))
-    return func.HttpResponse(json.dumps(outcomes), mimetype="application/json")
+    body = json.dumps(outcomes)
+    _cache_set(cache_key, body)
+    return _json_response(body, max_age=60, swr=120, cache_status="MISS")
 
 
 def fetch_candle_history(ticker: str, start: datetime.datetime, end: datetime.datetime) -> list:
+    """Return [{date, price}] candle history (with 5-minute in-memory TTL cache)."""
+    cache_key = f"candles:{ticker.upper().strip()}:{start.date().isoformat()}:{end.date().isoformat()}"
+    hit, cached = _cache_get(cache_key, _CANDLE_TTL_SEC)
+    if hit:
+        return cached
+    result = _fetch_candle_history_uncached(ticker, start, end)
+    if result:
+        _cache_set(cache_key, result)
+    return result
+
+
+def _fetch_candle_history_uncached(ticker: str, start: datetime.datetime, end: datetime.datetime) -> list:
     """Return [{date, price}] candle history. Tries Finnhub first, then Yahoo
     Finance, then Coinbase/Binance for crypto pairs — so assets that aren't on
     Finnhub (crypto, B3, forex, many global listings) still get chart history.

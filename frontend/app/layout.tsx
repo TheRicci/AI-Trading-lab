@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { Nav } from "@/components/Nav";
+import { TradingFloorProvider } from "@/components/TradingFloorProvider";
 import "./globals.css";
 
 export const metadata: Metadata = {
@@ -36,11 +37,11 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
 
               {/* Right: thin meta info */}
               <div className="hidden sm:flex items-center gap-4 font-mono text-[10px] text-dim tracking-widest">
-                <span>3 MODELS</span>
+                <span>13 BOTS</span>
                 <span className="text-border">|</span>
-                <span>2 PROVIDERS</span>
+                <span>AWS + AZURE</span>
                 <span className="text-border">|</span>
-                <span>3 BOTS</span>
+                <span>3 STRATEGIES</span>
               </div>
             </div>
 
@@ -51,7 +52,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
 
         {/* ── Content ────────────────────────────────────────────────────── */}
         <main className="mx-auto max-w-[1300px] px-6 py-8">
-          {children}
+          <TradingFloorProvider>{children}</TradingFloorProvider>
         </main>
       </body>
     </html>
