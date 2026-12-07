@@ -17,7 +17,7 @@ resource "aws_lambda_function" "bot" {
   handler       = "lambda_function.lambda_handler"
   runtime       = "python3.11"
   memory_size   = 256
-  timeout       = 120
+  timeout       = 600
 
   filename         = local.bot_zip_path
   source_code_hash = filebase64sha256(local.bot_zip_path)
@@ -32,7 +32,6 @@ resource "aws_lambda_function" "bot" {
       GEMINI_API_KEY           = var.gemini_api_key
       GROQ_API_KEY             = var.groq_api_key
       FINNHUB_API_KEY          = var.finnhub_api_key
-      TAVILY_API_KEY           = var.tavily_close_api_key
       TAVILY_OPEN_API_KEY      = var.tavily_open_api_key
       TAVILY_CLOSE_API_KEY     = var.tavily_close_api_key
       COSMOS_ENDPOINT          = var.cosmos_endpoint
@@ -49,7 +48,7 @@ resource "aws_lambda_function" "fed_scraper" {
   handler       = "lambda_function.lambda_handler"
   runtime       = "python3.11"
   memory_size   = 256
-  timeout       = 120
+  timeout       = 600
 
   filename         = local.fed_scraper_zip_path
   source_code_hash = filebase64sha256(local.fed_scraper_zip_path)
@@ -69,7 +68,7 @@ resource "aws_lambda_function" "flow_scraper" {
   handler       = "lambda_function.lambda_handler"
   runtime       = "python3.11"
   memory_size   = 256
-  timeout       = 120
+  timeout       = 600
 
   filename         = local.flow_scraper_zip_path
   source_code_hash = filebase64sha256(local.flow_scraper_zip_path)
@@ -79,6 +78,10 @@ resource "aws_lambda_function" "flow_scraper" {
       TAVILY_RESEARCH_API_KEY = var.tavily_research_api_key
       FINNHUB_API_KEY         = var.finnhub_api_key
       S3_SIGNAL_BUCKET        = aws_s3_bucket.signals.id
+      APCA_API_KEY_ID         = var.alpaca_api_key_id
+      APCA_API_SECRET_KEY     = var.alpaca_api_secret_key
+      COSMOS_ENDPOINT         = var.cosmos_endpoint
+      COSMOS_KEY              = var.cosmos_key
     }
   }
 }

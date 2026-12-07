@@ -1,7 +1,7 @@
 "use client";
 
 import { motion } from "framer-motion";
-import { botColorFor, botDisplayName, isCloseSessionBot, MODEL_SHORT, strategyFromBotName } from "@/lib/types";
+import { botColorFor, botDisplayName, botSessionTag, MODEL_SHORT, strategyFromBotName } from "@/lib/types";
 import type { Bot } from "@/lib/types";
 
 export function BotCard({
@@ -23,7 +23,7 @@ export function BotCard({
   const color         = botColorFor(bot.botName);
   const displayName   = botDisplayName(bot.botName);
   const modelShort    = MODEL_SHORT[bot.llmModel] ?? bot.llmModel;
-  const isClose       = isCloseSessionBot(bot.botName);
+  const sessionTag    = botSessionTag(bot.botName);
 
   // Classify positions
   const positionEntries = Object.entries(bot.positions ?? {});
@@ -82,15 +82,17 @@ export function BotCard({
             <span className="num text-[13px] font-semibold truncate leading-tight" style={{ color }}>
               {displayName}
             </span>
-            <span
-              className={`font-mono text-[9px] px-1.5 py-0.5 rounded border uppercase tracking-wider ${
-                isClose
-                  ? "border-amber-500/30 text-amber-400 bg-amber-500/10"
-                  : "border-sky-500/30 text-sky-400 bg-sky-500/10"
-              }`}
-            >
-              {isClose ? "Close" : "Open"}
-            </span>
+            {sessionTag && (
+              <span
+                className={`font-mono text-[9px] px-1.5 py-0.5 rounded border uppercase tracking-wider ${
+                  sessionTag === "close"
+                    ? "border-amber-500/30 text-amber-400 bg-amber-500/10"
+                    : "border-sky-500/30 text-sky-400 bg-sky-500/10"
+                }`}
+              >
+                {sessionTag === "close" ? "Close" : "Open"}
+              </span>
+            )}
           </div>
           <div className="flex items-center gap-1.5 font-mono text-[9px] tracking-[0.08em] uppercase text-dim mt-0.5">
             <span>{strategyFromBotName(bot.botName)}</span>

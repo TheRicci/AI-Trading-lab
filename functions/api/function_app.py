@@ -16,12 +16,14 @@ COSMOS_ENDPOINT = os.environ.get("COSMOS_ENDPOINT")
 COSMOS_KEY = os.environ.get("COSMOS_KEY")
 WEBPUBSUB_CONNECTION_STRING = os.environ.get("WEBPUBSUB_CONNECTION_STRING")
 FINNHUB_API_KEY = os.environ.get("FINNHUB_API_KEY")
+FLOW_API_KEY = (os.environ.get("FLOW_API_KEY") or "").strip()
 
 cosmos_client = CosmosClient(COSMOS_ENDPOINT, COSMOS_KEY)
 database = cosmos_client.get_database_client("TradingBots")
 trades = database.get_container_client("Trades")
 history = database.get_container_client("PortfolioHistory")
 analyses = database.get_container_client("Analyses")
+flow_signals = database.get_container_client("FlowSignals")
 # Deliberately exposing only Analyses here. The bots' internal inputs
 # stay private.
 
@@ -43,6 +45,7 @@ _TRADES_TTL_SEC = 60.0
 _HISTORY_TTL_SEC = 120.0
 _ANALYSIS_TTL_SEC = 300.0
 _OUTCOMES_TTL_SEC = 120.0
+_FLOW_TTL_SEC = 60.0
 
 
 def _cache_get(key: str, ttl_seconds: float):
@@ -590,6 +593,71 @@ def build_outcome(ticker: str, report_date: str, entry_price) -> dict:
         "history": price_history,
         "asOf": datetime.datetime.now(datetime.timezone.utc).isoformat(),
     }
+
+
+def _check_flow_auth(req: func.HttpRequest) -> func.HttpResponse | None:
+    if not FLOW_API_KEY:
+        return None
+    supplied = (req.params.get("key") or req.headers.get("X-Flow-Key") or "").strip()
+    if supplied != FLOW_API_KEY:
+        return _json_response({"error": "Unauthorized"}, status_code=401, max_age=0, cache_status="BYPASS")
+    return None
+
+
+@app.route(route="flow", methods=["GET"])
+def flow_latest_or_date(req: func.HttpRequest) -> func.HttpResponse:
+    auth_err = _check_flow_auth(req)
+    if auth_err is not None:
+        return auth_err
+
+    date_param = (req.params.get("date") or "").strip()
+    cache_key = f"resp:flow:{date_param or 'latest'}"
+    if not _is_fresh_requested(req):
+        hit, cached_body = _cache_get(cache_key, _FLOW_TTL_SEC)
+        if hit:
+            return _json_response(cached_body, max_age=30, swr=60, cache_status="HIT")
+
+    try:
+        if date_param:
+            query = "SELECT * FROM c WHERE c.date = @date"
+            params = [{"name": "@date", "value": date_param}]
+            items = list(flow_signals.query_items(query=query, parameters=params, partition_key=date_param))
+        else:
+            query = "SELECT TOP 1 * FROM c ORDER BY c.date DESC"
+            items = list(flow_signals.query_items(query=query, enable_cross_partition_query=True))
+
+        if not items:
+            return _json_response({"notFound": True, "flow_feed": [], "ticker_flow": []}, status_code=404, max_age=0, cache_status="MISS")
+
+        body = json.dumps(items[0])
+        _cache_set(cache_key, body)
+        return _json_response(body, max_age=30, swr=60, cache_status="MISS")
+    except Exception as e:
+        logging.error(f"Error reading flow signals ({date_param or 'latest'}): {e}")
+        return _json_response({"notFound": True, "flow_feed": [], "ticker_flow": []}, status_code=404, max_age=0, cache_status="MISS")
+
+
+@app.route(route="flow/dates", methods=["GET"])
+def flow_dates(req: func.HttpRequest) -> func.HttpResponse:
+    auth_err = _check_flow_auth(req)
+    if auth_err is not None:
+        return auth_err
+
+    cache_key = "resp:flow_dates"
+    if not _is_fresh_requested(req):
+        hit, cached_body = _cache_get(cache_key, _ANALYSIS_TTL_SEC)
+        if hit:
+            return _json_response(cached_body, max_age=120, swr=300, cache_status="HIT")
+
+    try:
+        query = "SELECT DISTINCT VALUE c.date FROM c ORDER BY c.date DESC"
+        dates = list(flow_signals.query_items(query=query, enable_cross_partition_query=True))
+        body = json.dumps(dates)
+        _cache_set(cache_key, body)
+        return _json_response(body, max_age=120, swr=300, cache_status="MISS")
+    except Exception as e:
+        logging.error(f"Error reading flow dates: {e}")
+        return _json_response([], max_age=0, cache_status="MISS")
 
 
 @app.route(route="negotiate", methods=["GET"])

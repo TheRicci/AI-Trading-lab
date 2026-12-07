@@ -19,14 +19,15 @@ flowchart TD
 
     subgraph aws["AWS — Scrapers & Signal Bots"]
         EB_FED["EventBridge (11,13,15,17,19 UTC)"] --> FED["fed-scraper<br/>Fed RSS · FinancialJuice · Tavily"]
-        EB_FLOW["EventBridge (12,14,16,18,20 UTC)"] --> FLOW["flow-scraper<br/>CBOE CDN · CBOE Stats · FINRA RegSHO"]
+        EB_FLOW["EventBridge (every 15m, 13–21 UTC)"] --> FLOW["flow-scraper<br/>Alpaca OPRA (15m) · CBOE & FINRA (60m cache)"]
         FED --> S3[("S3 Signals Bucket<br/>30-day lifecycle")]
         FLOW --> S3
-        EB_BOTS["EventBridge (19:30–19:34 UTC)<br/>Staggered Gemini schedules"] --> AWS_BOTS["Signal Bots (7)<br/>Fed (2) · Flow (2) · Confluence (3)"]
+        FLOW --> COSMOS
+        EB_BOTS["EventBridge (15:20 & 19:30 UTC+)<br/>Staggered open & close schedules"] --> AWS_BOTS["Signal Bots (7)<br/>Fed (2) · Flow (2) · Confluence (3)"]
         S3 --> AWS_BOTS
     end
 
-    AZ_OPEN --> COSMOS[("Azure Cosmos DB<br/>Trades · PortfolioHistory · Analyses")]
+    AZ_OPEN --> COSMOS[("Azure Cosmos DB<br/>Trades · PortfolioHistory · Analyses · FlowSignals")]
     AZ_CLOSE --> COSMOS
     AWS_BOTS --> COSMOS
 
@@ -53,15 +54,15 @@ Every bot starts with **$100,000** simulated cash, can go **long, short, or flat
 
 ### AWS Lambda (7 Bots — EventBridge Scheduler)
 
-| Bot | Schedule (UTC) | Provider / Model | Strategy |
+| Bot | Schedules (UTC) | Provider / Model | Strategy |
 | :--- | :--- | :--- | :--- |
-| `fed_gemini` | `19:30` | Gemini (`gemini-3.8-flash`) | Federal Reserve & FOMC sentiment (pre-scraped Fed context) |
-| `fed_gptoss` | `19:30` | Groq (`openai/gpt-oss-120b`) | Federal Reserve & FOMC sentiment |
-| `flow_gemini` | `19:32` | Gemini (`gemini-3.8-flash`) | Institutional options flow, Vol/OI anomalies, GEX & P/C ratios |
-| `flow_qwen` | `19:30` | Groq (`qwen/qwen3.8-27b`) | Institutional options flow |
-| `conf_gemini` | `19:34` | Gemini (`gemini-3.8-flash`) | High-conviction confluence (trades only when Fed + Flow agree) |
-| `conf_gptoss` | `19:30` | Groq (`openai/gpt-oss-120b`) | High-conviction confluence (Fed + Flow) |
-| `conf_qwen` | `19:30` | Groq (`qwen/qwen3.8-27b`) | High-conviction confluence (Fed + Flow) |
+| `fed_gemini` | `15:20` · `19:30` | Gemini (`gemini-3.8-flash`) | Federal Reserve & FOMC sentiment (pre-scraped Fed context) |
+| `fed_gptoss` | `15:20` · `19:30` | Groq (`openai/gpt-oss-120b`) | Federal Reserve & FOMC sentiment |
+| `flow_gemini` | `15:26` · `19:36` | Gemini (`gemini-3.8-flash`) | Institutional options flow, Vol/OI anomalies, GEX & P/C ratios |
+| `flow_qwen` | `15:20` · `19:30` | Groq (`qwen/qwen3.8-27b`) | Institutional options flow |
+| `conf_gemini` | `15:32` · `19:42` | Gemini (`gemini-3.8-flash`) | High-conviction confluence (trades only when Fed + Flow agree) |
+| `conf_gptoss` | `15:22` · `19:32` | Groq (`openai/gpt-oss-120b`) | High-conviction confluence (Fed + Flow) |
+| `conf_qwen` | `15:22` · `19:32` | Groq (`qwen/qwen3.8-27b`) | High-conviction confluence (Fed + Flow) |
 
 ---
 
@@ -74,10 +75,10 @@ To keep free-tier LLM and Tavily usage minimal, two dedicated AWS Lambda scraper
    - Real-time FinancialJuice RSS (`Fed's <Member>:` quotes) matched across all 19 FOMC participants
    - Fresh Tavily news queries (`topic="news"`, `days=5`, social/profile domains excluded)
    - Merges and deduplicates runs across the day into S3.
-2. **`flow-scraper`** (`12, 14, 16, 18, 20 UTC` Mon–Fri):
-   - **CBOE Delayed Options CDN** (with Yahoo Finance 2-step crumb fallback) scanning the top 20 liquid tickers for forward-expiry Vol/OI spikes, dollar-weighted notional, IV30, Net GEX, and Call/Put Walls
-   - **CBOE Daily Market Statistics** (Total, Equity, Index, ETP, VIX, SPX Put/Call ratios)
-   - **FINRA RegSHO Daily Short Sale Volume** (off-exchange short sale %)
+2. **`flow-scraper`** (every 15 min across `13:00–21:45 UTC` Mon–Fri):
+   - **Alpaca Basic (Primary, every 15 min)**: Scans the 20-ticker watchlist (`10` single stocks + `10` index/macro ETFs) for time-value unusual contracts (`≤5%` ITM, `Vol/OI ≥ 2.0x`), fetches individual OPRA delayed trades (`largest_trade_usd` + NY timestamp), detects same-second `SPREAD?` multi-legs, separates `<=2` trading DTE near-expiry from `3–90` DTE swing bets, and merges intraday prints into a chronological `flow_feed` tape
+   - **CBOE + FINRA Overlay (cached 55 min in S3)**: Adds full-chain P/C ratios, `IV30` (+ change %), `NetGEX`, Call/Put Walls, `[ASK]/[BID]/[MID]` contract lean, CBOE Market Ratios, and FINRA RegSHO short %
+   - Writes to S3 and upserts the live daily document into Azure Cosmos DB (`FlowSignals`) for `/api/flow`
 
 ---
 
@@ -86,7 +87,7 @@ To keep free-tier LLM and Tavily usage minimal, two dedicated AWS Lambda scraper
 - **Multi-Market Routing**: Each LLM decision outputs a `"type"` (`"stock"`, `"etf"`, `"crypto"`, `"forex"`, `"brazil"`), routing directly to **Finnhub** (US equities/ETFs), **Coinbase / Binance** (24/7 crypto), or **Yahoo Finance** (B3 `.SA`, forex `=X`, and fallback) to prevent cross-market ticker collisions.
 - **Execution Quote Boundary**: Trades only execute if the symbol resolves to a valid live quote. Holding is implicit; near-duplicate target notionals (within 2%) are ignored.
 - **API Caching (`functions/api`)**:
-  - **In-memory worker TTL cache**: `60s` for live ticker prices (`15s` negative cache for failed lookups), `300s` for candle histories, and `60s–300s` for pre-serialized endpoint JSON (`/leaderboard`, `/trades`, `/portfolio-history`, `/analysis`, `/analysis/dates`, `/analysis/outcomes`).
+  - **In-memory worker TTL cache**: `60s` for live ticker prices (`15s` negative cache for failed lookups), `300s` for candle histories, and `60s–300s` for pre-serialized endpoint JSON (`/leaderboard`, `/trades`, `/portfolio-history`, `/analysis`, `/analysis/dates`, `/analysis/outcomes`, `/flow`, `/flow/dates`).
   - **HTTP `Cache-Control`**: Responses include `public, max-age=..., stale-while-revalidate=...` and `X-Cache: HIT|MISS` headers so browser refreshes don't hammer Finnhub, Yahoo, Coinbase, or Cosmos DB. Append `?fresh=1` to bypass the endpoint cache. `/api/negotiate` remains uncached for Web PubSub tokens.
 
 ---
@@ -103,7 +104,7 @@ functions/
   api/                   # Cached REST API + Web PubSub negotiate
 functions-aws/
   fed-scraper/           # Fed speeches, FinancialJuice RSS & Tavily news → S3
-  flow-scraper/          # CBOE options flow, market P/C ratios & FINRA RegSHO → S3
+  flow-scraper/          # Alpaca OPRA + 60m-cached CBOE/FINRA flow → S3 & Cosmos DB
   bot-aws/               # AWS Lambda bot handler (7 Fed/Flow/Confluence bots)
 scripts/
   backtest.py            # Local multi-session backtester & analysis tester
@@ -116,7 +117,7 @@ frontend/                # Reference Next.js/TypeScript dashboard
 ## Reliability & Resilience
 
 - **NYSE Holiday Guard**: Both Azure `daily-timer` and AWS `bot-aws` skip runs on US market holidays using built-in observed-day & Easter/Good Friday calendar rules.
-- **Staggered Gemini Scheduling & Fast Quota Fallback**: AWS Gemini bots are staggered (`19:30`, `19:32`, `19:34 UTC`) to avoid simultaneous RPM spikes, fail over immediately on `429`/`503` quota errors without sleeping away Lambda time, and cascade across `gemini-3.8-flash` → `gemini-3.5-flash` → `gemini-3.1-flash-lite`.
+- **Staggered Gemini Scheduling & 6-Model Fallback**: AWS Gemini bots are staggered (`19:30`, `19:36`, `19:42 UTC`) to avoid simultaneous RPM spikes, retry `503` demand spikes with `10s → 20s → 40s` backoff (4 attempts per model; fast-bail on permanent daily quota), and cascade across `gemini-3.8-flash` → `gemini-3.7-flash` → `gemini-3.6-flash` → `gemini-3.5-flash` → `gemini-3.5-flash-lite` → `gemini-3.1-flash-lite`.
 - **Fresh News Filtering**: All Tavily searches enforce `topic="news"`, `days=5`, and social/profile domain exclusions (`tavily.com`, `linkedin.com`, `x.com`, `reddit.com`, etc.).
 - **Backoff & JSON Recovery**: Automatic exponential backoff on transient rate limits and tolerant JSON extraction if an LLM wraps its decision in markdown or preamble.
 

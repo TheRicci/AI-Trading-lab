@@ -1,4 +1,4 @@
-import type { AnalysisOutcome, AnalysisReport, Bot, PortfolioHistoryByBot, Trade } from "./types";
+import type { AnalysisOutcome, AnalysisReport, Bot, FlowSignalDocument, PortfolioHistoryByBot, Trade } from "./types";
 
 const API_BASE = process.env.NEXT_PUBLIC_API_BASE ?? "";
 // A checkout should be previewable immediately. Set NEXT_PUBLIC_MOCK=false
@@ -102,6 +102,43 @@ export async function getNegotiateUrl(): Promise<string> {
   if (IS_MOCK) return "";
   const { url } = await getJson<{ url: string }>("/api/negotiate");
   return url;
+}
+
+export async function getFlowSignal(date?: string, fresh?: boolean): Promise<FlowSignalDocument | null> {
+  if (IS_MOCK) {
+    try {
+      return await loadMock<FlowSignalDocument>("flow.json");
+    } catch {
+      return null;
+    }
+  }
+  const params = new URLSearchParams();
+  if (date) params.set("date", date);
+  if (fresh) params.set("fresh", "1");
+  const qs = params.toString() ? `?${params.toString()}` : "";
+  try {
+    return await getJson<FlowSignalDocument>(`/api/flow${qs}`, { cache: "no-store" });
+  } catch (error) {
+    if (error instanceof ApiError && error.status === 404) return null;
+    throw error;
+  }
+}
+
+export async function getFlowDates(): Promise<string[]> {
+  if (IS_MOCK) {
+    try {
+      const doc = await loadMock<FlowSignalDocument>("flow.json");
+      return doc?.date ? [doc.date] : [];
+    } catch {
+      return [];
+    }
+  }
+  try {
+    return await getJson<string[]>("/api/flow/dates", { cache: "no-store" });
+  } catch (error) {
+    if (error instanceof ApiError && error.status === 404) return [];
+    throw error;
+  }
 }
 
 

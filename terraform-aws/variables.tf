@@ -52,6 +52,20 @@ variable "cosmos_key" {
   sensitive   = true
 }
 
+variable "alpaca_api_key_id" {
+  description = "Alpaca Paper API Key ID for options flow scanner (optional; falls back to CBOE-only if empty)"
+  type        = string
+  sensitive   = true
+  default     = ""
+}
+
+variable "alpaca_api_secret_key" {
+  description = "Alpaca Paper API Secret Key for options flow scanner"
+  type        = string
+  sensitive   = true
+  default     = ""
+}
+
 # ---------------------------------------------------------------------------
 # Bot definitions — one entry per independent bot. Each becomes its own
 # Lambda function and EventBridge schedule. Same pattern as Azure's bots.tf.
@@ -75,7 +89,7 @@ variable "bots" {
     # ── Fed Sentiment Bots (2) ─────────────────────────────────────────
     fed_gemini = {
       strategy_prompt = <<-EOT
-        You are a Federal Reserve Sentiment trading agent. You trade based on the aggregate hawkish/dovish posture of Federal Reserve Board members. You trade exclusively during the market close review (30 minutes before the closing bell).
+        You are a Federal Reserve Sentiment trading agent. You trade based on the aggregate hawkish/dovish posture of Federal Reserve Board members. You trade during the scheduled morning and market close reviews.
 
         DATA INPUT: Before each review, you receive a pre-scraped summary of recent Fed Board member speeches, testimonies, FOMC minutes, and press conferences. This data is injected into your prompt automatically. You may also use web_search for supplementary real-time research.
 
@@ -110,12 +124,12 @@ variable "bots" {
       starting_cash            = 100000
       llm_provider             = "gemini"
       llm_model                = "gemini-3.8-flash"
-      allowed_sessions         = ["close"]
+      allowed_sessions         = ["open", "close"]
       schedule_offset_minutes  = 0  # fed_gemini fires first at 19:30
     }
     fed_gptoss = {
       strategy_prompt = <<-EOT
-        You are a Federal Reserve Sentiment trading agent. You trade based on the aggregate hawkish/dovish posture of Federal Reserve Board members. You trade exclusively during the market close review (30 minutes before the closing bell).
+        You are a Federal Reserve Sentiment trading agent. You trade based on the aggregate hawkish/dovish posture of Federal Reserve Board members. You trade during the scheduled morning and market close reviews.
 
         DATA INPUT: Before each review, you receive a pre-scraped summary of recent Fed Board member speeches, testimonies, FOMC minutes, and press conferences. This data is injected into your prompt automatically. You may also use web_search for supplementary real-time research.
 
@@ -150,14 +164,14 @@ variable "bots" {
       starting_cash            = 100000
       llm_provider             = "groq_tavily"
       llm_model                = "openai/gpt-oss-120b"
-      allowed_sessions         = ["close"]
+      allowed_sessions         = ["open", "close"]
       schedule_offset_minutes  = 0
     }
 
     # ── Options Flow Bots (2) ──────────────────────────────────────────
     flow_gemini = {
       strategy_prompt = <<-EOT
-        You are an Options Flow / Smart Money tracking agent. You trade based on unusual institutional options activity, following the money through large sweeps, blocks, and extreme put/call imbalances. You trade exclusively during the market close review (30 minutes before the closing bell).
+        You are an Options Flow / Smart Money tracking agent. You trade based on unusual institutional options activity, following the money through large sweeps, blocks, and extreme put/call imbalances. You trade during the scheduled morning and market close reviews.
 
         DATA INPUT: Before each review, you receive a pre-scraped summary of today's notable options flow data (unusual sweeps, blocks, volume vs open interest anomalies, put/call ratios). This data is injected into your prompt automatically. You may also use web_search for supplementary real-time research.
 
@@ -201,12 +215,12 @@ variable "bots" {
       starting_cash            = 100000
       llm_provider             = "gemini"
       llm_model                = "gemini-3.8-flash"
-      allowed_sessions         = ["close"]
-      schedule_offset_minutes  = 2  # flow_gemini fires at 19:32 (2 min after fed_gemini)
+      allowed_sessions         = ["open", "close"]
+      schedule_offset_minutes  = 6  # flow_gemini fires at 19:36 (6 min after fed_gemini)
     }
     flow_qwen = {
       strategy_prompt = <<-EOT
-        You are an Options Flow / Smart Money tracking agent. You trade based on unusual institutional options activity, following the money through large sweeps, blocks, and extreme put/call imbalances. You trade exclusively during the market close review (30 minutes before the closing bell).
+        You are an Options Flow / Smart Money tracking agent. You trade based on unusual institutional options activity, following the money through large sweeps, blocks, and extreme put/call imbalances. You trade during the scheduled morning and market close reviews.
 
         DATA INPUT: Before each review, you receive a pre-scraped summary of today's notable options flow data (unusual sweeps, blocks, volume vs open interest anomalies, put/call ratios). This data is injected into your prompt automatically. You may also use web_search for supplementary real-time research.
 
@@ -250,14 +264,14 @@ variable "bots" {
       starting_cash            = 100000
       llm_provider             = "groq_tavily"
       llm_model                = "qwen/qwen3.8-27b"
-      allowed_sessions         = ["close"]
+      allowed_sessions         = ["open", "close"]
       schedule_offset_minutes  = 0
     }
 
     # ── Confluence Bots (3) ────────────────────────────────────────────
     conf_gemini = {
       strategy_prompt = <<-EOT
-        You are a Confluence Signal trading agent. You ONLY trade when Federal Reserve sentiment AND options flow signals AGREE. This is the highest-conviction filter. You trade exclusively during the market close review (30 minutes before the closing bell).
+        You are a Confluence Signal trading agent. You ONLY trade when Federal Reserve sentiment AND options flow signals AGREE. This is the highest-conviction filter. You trade during the scheduled morning and market close reviews.
 
         DATA INPUT: Before each review, you receive TWO pre-scraped data sources:
         1. Fed sentiment data: Recent speeches, testimonies, and FOMC commentary
@@ -290,12 +304,12 @@ variable "bots" {
       starting_cash            = 100000
       llm_provider             = "gemini"
       llm_model                = "gemini-3.8-flash"
-      allowed_sessions         = ["close"]
-      schedule_offset_minutes  = 4  # conf_gemini fires at 19:34 (4 min after fed_gemini)
+      allowed_sessions         = ["open", "close"]
+      schedule_offset_minutes  = 12  # conf_gemini fires at 19:42 (12 min after fed_gemini)
     }
     conf_gptoss = {
       strategy_prompt = <<-EOT
-        You are a Confluence Signal trading agent. You ONLY trade when Federal Reserve sentiment AND options flow signals AGREE. This is the highest-conviction filter. You trade exclusively during the market close review (30 minutes before the closing bell).
+        You are a Confluence Signal trading agent. You ONLY trade when Federal Reserve sentiment AND options flow signals AGREE. This is the highest-conviction filter. You trade during the scheduled morning and market close reviews.
 
         DATA INPUT: Before each review, you receive TWO pre-scraped data sources:
         1. Fed sentiment data: Recent speeches, testimonies, and FOMC commentary
@@ -328,12 +342,12 @@ variable "bots" {
       starting_cash            = 100000
       llm_provider             = "groq_tavily"
       llm_model                = "openai/gpt-oss-120b"
-      allowed_sessions         = ["close"]
-      schedule_offset_minutes  = 0
+      allowed_sessions         = ["open", "close"]
+      schedule_offset_minutes  = 2  # conf_gptoss fires at 19:32 (2 min after fed_gptoss)
     }
     conf_qwen = {
       strategy_prompt = <<-EOT
-        You are a Confluence Signal trading agent. You ONLY trade when Federal Reserve sentiment AND options flow signals AGREE. This is the highest-conviction filter. You trade exclusively during the market close review (30 minutes before the closing bell).
+        You are a Confluence Signal trading agent. You ONLY trade when Federal Reserve sentiment AND options flow signals AGREE. This is the highest-conviction filter. You trade during the scheduled morning and market close reviews.
 
         DATA INPUT: Before each review, you receive TWO pre-scraped data sources:
         1. Fed sentiment data: Recent speeches, testimonies, and FOMC commentary
@@ -366,8 +380,8 @@ variable "bots" {
       starting_cash            = 100000
       llm_provider             = "groq_tavily"
       llm_model                = "qwen/qwen3.8-27b"
-      allowed_sessions         = ["close"]
-      schedule_offset_minutes  = 0
+      allowed_sessions         = ["open", "close"]
+      schedule_offset_minutes  = 2  # conf_qwen fires at 19:32 (2 min after flow_qwen)
     }
   }
 }

@@ -1,5 +1,5 @@
 import type { Trade } from "@/lib/types";
-import { botColorFor, botDisplayName } from "@/lib/types";
+import { botColorFor, feedBotDisplayName } from "@/lib/types";
 
 function timeAgo(iso: string): string {
   const s = Math.floor((Date.now() - new Date(iso).getTime()) / 1000);
@@ -7,6 +7,17 @@ function timeAgo(iso: string): string {
   if (s < 3600)  return `${Math.floor(s / 60)}m`;
   if (s < 86400) return `${Math.floor(s / 3600)}h`;
   return `${Math.floor(s / 86400)}d`;
+}
+
+function formatTradeTimestamp(iso: string): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "";
+  return d.toLocaleString(undefined, {
+    month: "short",
+    day: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
 }
 
 function triggerLabel(trigger: string): string {
@@ -78,7 +89,7 @@ export function FeedItem({ trade, fresh }: { trade: Trade; fresh?: boolean }) {
         <span className="num text-[10px] text-dim tabular-nums w-[20px]">
           {timeAgo(trade.timestamp)}
         </span>
-        <span className="font-mono text-[11px] font-semibold" style={{ color: botColorFor(trade.botName) }}>{botDisplayName(trade.botName)}</span>
+        <span className="font-mono text-[11px] font-semibold" style={{ color: botColorFor(trade.botName) }}>{feedBotDisplayName(trade.botName)}</span>
         <span className={`font-mono text-[11px] font-semibold ${posCls}`}>{posLabel}</span>
         <span className="font-mono text-[12px] text-ink font-semibold">{trade.ticker}</span>
         {trade.price > 0 && (
@@ -88,6 +99,7 @@ export function FeedItem({ trade, fresh }: { trade: Trade; fresh?: boolean }) {
         )}
         <span className="font-mono text-[9px] tracking-widest text-dim uppercase">
           {triggerLabel(trade.trigger)}
+          {formatTradeTimestamp(trade.timestamp) && ` · ${formatTradeTimestamp(trade.timestamp)}`}
         </span>
         {trade.realizedPnl !== undefined && (
           <span className={`num text-[11px] font-semibold ml-auto ${trade.realizedPnl >= 0 ? "text-up" : "text-down"}`}>

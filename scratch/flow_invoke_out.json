@@ -1,0 +1,1 @@
+{"statusCode": 200, "body": "{\"tickers_scanned\": 20, \"source_counts\": {\"cboe_cdn\": 20, \"yahoo_fallback\": 0, \"failed\": 0}, \"cboe_ratios_count\": 27, \"finra_tickers\": 20, \"s3_key\": \"flow_signals/2026-12-05.json\"}"}

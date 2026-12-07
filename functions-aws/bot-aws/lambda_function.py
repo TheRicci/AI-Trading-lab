@@ -211,28 +211,27 @@ def post_with_retry(url, headers=None, json_body=None, timeout=60, max_retries=4
                 try:
                     err_body = r.json()
                     err_msg = str(err_body.get("error", {}).get("message", ""))
+                    # Only fast-bail on permanent daily quota limits that cannot
+                    # recover within a single Lambda run. Temporary 503 "high demand"
+                    # and transient 429 RPM spikes DO retry with backoff below.
+                    if "GenerateRequestsPerDay" in str(err_body) or (
+                        "RESOURCE_EXHAUSTED" in str(err_body) and "limit: 20" in str(err_body)
+                    ):
+                        logger.warning(f"[{BOT_NAME}] Daily quota exhausted ({r.status_code}) — "
+                                       f"returning immediately for model fallback: {err_msg[:120]}")
+                        return r
                 except Exception:
                     err_body = {}
 
-                # Quota/capacity errors — return immediately so call_gemini can
-                # try the next lighter model. Sleeping here wastes Lambda time and
-                # quota won't reset within a single Lambda invocation anyway.
-                quota_signals = (
-                    "GenerateRequestsPerDay", "RESOURCE_EXHAUSTED",
-                    "quota", "UNAVAILABLE", "high demand",
-                )
-                if any(sig in str(err_body) or sig.lower() in err_msg.lower()
-                       for sig in quota_signals):
-                    logger.warning(f"[{BOT_NAME}] Quota/capacity {r.status_code} — "
-                                   f"returning immediately for model fallback: {err_msg[:120]}")
+                if attempt == max_retries - 1:
                     return r
 
-                # Transient server errors — back off and retry
-                wait = min(30.0, 3.0 * (2 ** attempt))
+                # Longer backoff (10s -> 20s -> 40s) to ride out 503 demand spikes & RPM windows
+                wait = min(45.0, 10.0 * (2 ** attempt))
                 retry_after = r.headers.get("Retry-After")
                 if retry_after:
                     try:
-                        wait = max(float(retry_after) + 0.5, wait)
+                        wait = min(45.0, max(float(retry_after) + 0.5, wait))
                     except (ValueError, TypeError):
                         pass
                 else:
@@ -241,7 +240,7 @@ def post_with_retry(url, headers=None, json_body=None, timeout=60, max_retries=4
                         r"\s*[:\" ]*\s*([0-9.]+)", err_msg, re.IGNORECASE
                     )
                     if m:
-                        wait = min(float(m.group(1)) + 0.5, 30.0)
+                        wait = min(45.0, max(float(m.group(1)) + 0.5, 10.0))
 
                 logger.warning(f"[{BOT_NAME}] {r.status_code}. Retrying in {wait:.1f}s "
                                f"(attempt {attempt + 1}/{max_retries})")
@@ -251,8 +250,8 @@ def post_with_retry(url, headers=None, json_body=None, timeout=60, max_retries=4
         except requests.RequestException as e:
             if attempt == max_retries - 1:
                 raise
-            logger.warning(f"[{BOT_NAME}] Request error: {e}. Retrying in 2s...")
-            time.sleep(2.0)
+            logger.warning(f"[{BOT_NAME}] Request error: {e}. Retrying in 5s...")
+            time.sleep(5.0)
     return r
 
 
@@ -314,13 +313,15 @@ def call_gemini(prompt):
     key = (GEMINI_API_KEY or "").strip().strip('"').strip("'")
     primary_model = (BOT_LLM_MODEL or "gemini-3.8-flash").strip().strip('"').strip("'")
 
-    # Fallback chain: all confirmed working for this API key (checked 2026-11-30).
-    # On 429/503 (quota) we skip ALL remaining Gemini models and raise immediately
-    # rather than hammering the API — the quota window won't reset mid-run anyway.
+    # Fallback chain: all confirmed available for this API key (checked 2026-11-30).
+    # Each model gets up to 4 attempts with 10s->20s->40s backoff on 503/429.
     _GEMINI_FALLBACKS = [
-        "gemini-3.8-flash",    # primary — highest capability on free tier
-        "gemini-3.5-flash",    # lighter, different quota bucket
-        "gemini-3.1-flash-lite",  # lightest, almost never quota-limited
+        "gemini-3.8-flash",       # primary — highest capability on free tier
+        "gemini-3.7-flash",       # next flash generation
+        "gemini-3.6-flash",       # alternative flash generation
+        "gemini-3.5-flash",       # lighter, different quota bucket
+        "gemini-3.5-flash-lite",  # lighter flash-lite tier
+        "gemini-3.1-flash-lite",  # lightest, highest availability
     ]
     candidate_models = [primary_model]
     for alt in _GEMINI_FALLBACKS:
@@ -1309,6 +1310,8 @@ def _build_signal_context():
     """Read pre-scraped S3 signals and format for LLM prompt injection."""
     signal_context = ""
     bot_lower = BOT_NAME.lower()
+    # qwen/qwen3.8-27b on Groq on_demand has a tighter single-request token limit (413).
+    is_qwen = "qwen" in bot_lower or "qwen" in (BOT_LLM_MODEL or "").lower()
 
     if "fed" in bot_lower or "conf" in bot_lower:
         fed_data = read_signal("fed")
@@ -1317,15 +1320,22 @@ def _build_signal_context():
             signal_context += f"Date: {fed_data.get('date', 'unknown')}\n"
             if fed_data.get("speeches"):
                 signal_context += "Recent speeches:\n"
-                for s in fed_data["speeches"][:10]:
+                for s in fed_data["speeches"][:(6 if is_qwen else 10)]:
                     signal_context += f"  - {s.get('speaker', '?')}: {s.get('title', '?')} ({s.get('date', '?')})\n"
             if fed_data.get("tavily_summaries"):
                 for ts in fed_data["tavily_summaries"][:3]:
-                    signal_context += f"Research: {ts.get('summary', '')[:300]}\n"
+                    summary = (ts.get("summary") or "")[:(250 if is_qwen else 500)]
+                    if summary:
+                        signal_context += f"Research ({ts.get('query', '')}): {summary}\n"
+                    if not is_qwen:
+                        for sn in (ts.get("snippets") or [])[:3]:
+                            signal_context += f"  * {sn}\n"
             if fed_data.get("fomc_headlines"):
-                signal_context += "FOMC headlines: " + "; ".join(fed_data["fomc_headlines"][:5]) + "\n"
+                signal_context += "FOMC headlines: " + "; ".join(fed_data["fomc_headlines"][:(3 if is_qwen else 5)]) + "\n"
             if fed_data.get("financialjuice_headlines"):
-                signal_context += "FinancialJuice: " + "; ".join(fed_data["financialjuice_headlines"][:5]) + "\n"
+                signal_context += "FinancialJuice:\n"
+                for fj in fed_data["financialjuice_headlines"][:(6 if is_qwen else 15)]:
+                    signal_context += f"  - {fj}\n"
             if fed_data.get("members_mentioned"):
                 signal_context += "Members active: " + ", ".join(fed_data["members_mentioned"]) + "\n"
 
@@ -1333,11 +1343,12 @@ def _build_signal_context():
         flow_data = read_signal("flow")
         if flow_data:
             signal_context += "\n\n=== OPTIONS FLOW SIGNAL DATA (pre-scraped) ===\n"
-            signal_context += f"Date: {flow_data.get('date', 'unknown')}\n"
+            as_of = flow_data.get("data_as_of_ny") or flow_data.get("scraped_at") or "unknown"
+            signal_context += f"Date: {flow_data.get('session_date') or flow_data.get('date', 'unknown')} | As Of: {as_of}\n"
             signal_context += f"Aggregate Put/Call Ratio: {flow_data.get('aggregate_put_call_ratio', 'N/A')}\n"
             cboe_ratios = flow_data.get("cboe_market_ratios") or {}
             if cboe_ratios:
-                parts = [f"{k}={v}" for k, v in cboe_ratios.items() if any(w in k for w in ("TOTAL", "EQUITY", "INDEX", "VIX", "SPX"))]
+                parts = [f"{k}={v}" for k, v in cboe_ratios.items() if any(w in k for w in ("TOTAL", "EQUITY", "INDEX", "ETP", "VIX", "SPX"))]
                 if parts:
                     signal_context += "CBOE Market Ratios: " + ", ".join(parts) + "\n"
             sentiment = flow_data.get("market_sentiment", {})
@@ -1349,9 +1360,21 @@ def _build_signal_context():
                     f"Total Put Vol: {sentiment.get('total_put_volume', 0):,} "
                     f"(${sentiment.get('total_put_premium_usd', 0):,})\n"
                 )
-            if flow_data.get("ticker_flow"):
-                signal_context += "Notable ticker flow (sorted by unusual dollar premium):\n"
-                for tf in flow_data["ticker_flow"][:12]:
+            for label, key in (
+                ("Single-Stock Directional Flow", "single_stock_sentiment"),
+                ("Index/Macro ETF Flow (includes hedging)", "index_etf_sentiment"),
+            ):
+                grp = flow_data.get(key)
+                if grp and grp.get("put_call_ratio") is not None:
+                    signal_context += (
+                        f"{label}: P/C={grp['put_call_ratio']} ({grp.get('overall_direction', 'unknown')}) | "
+                        f"Calls={grp.get('total_call_volume', 0):,} (${grp.get('total_call_premium_usd', 0):,}), "
+                        f"Puts={grp.get('total_put_volume', 0):,} (${grp.get('total_put_premium_usd', 0):,})\n"
+                    )
+
+            def _fmt_ticker_flow(items, spike_cap):
+                out = ""
+                for tf in items:
                     extras = []
                     if tf.get("spot_price") is not None:
                         extras.append(f"spot=${tf['spot_price']}")
@@ -1365,19 +1388,59 @@ def _build_signal_context():
                     if tf.get("finra_short_pct") is not None:
                         extras.append(f"FINRA_Short={tf['finra_short_pct']}%")
                     extra_str = (" | " + ", ".join(extras)) if extras else ""
-                    signal_context += (
+                    out += (
                         f"  - {tf.get('ticker', '?')}: Calls={tf.get('total_call_volume', 0):,} (${tf.get('call_premium_usd', 0):,}), "
                         f"Puts={tf.get('total_put_volume', 0):,} (${tf.get('put_premium_usd', 0):,}), "
                         f"P/C={tf.get('ticker_pc_ratio', 0):.2f}{extra_str}\n"
                     )
-                    for vs in tf.get("volume_spikes", [])[:3]:
-                        notional_str = f" (~${vs['notional_usd']:,})" if vs.get("notional_usd") else ""
-                        signal_context += (
-                            f"    SPIKE: {vs.get('type', '?')} ${vs.get('strike', '?')} "
-                            f"exp={vs.get('expiry', '?')} vol={vs.get('volume', 0):,} "
-                            f"vs OI={vs.get('open_interest', 0):,} "
-                            f"({vs.get('vol_oi_ratio', 0):.1f}x){notional_str}\n"
+                    for vs in tf.get("volume_spikes", [])[:spike_cap]:
+                        dte_str = f" ({vs['dte']}d)" if vs.get("dte") is not None else ""
+                        side_str = f" [{vs['side']}]" if vs.get("side") else ""
+                        near_str = " [NEAR<=2d]" if vs.get("near_expiry") else ""
+                        spread_str = f" [{vs['multi_leg']}]" if vs.get("multi_leg") else ""
+                        tv = vs.get("time_value_usd")
+                        val_str = f" time_val=${tv:,}" if tv else (f" (~${vs['notional_usd']:,})" if vs.get("notional_usd") else "")
+                        big_usd = vs.get("largest_trade_usd") or 0
+                        big_str = (
+                            f" | biggest=${big_usd:,} ({vs.get('largest_trade_contracts', 0):,} cts @ {vs.get('largest_trade_time_ny', '-')} NY)"
+                            if big_usd > 0 else ""
                         )
+                        out += (
+                            f"    SPIKE: {vs.get('type', '?')} ${vs.get('strike', '?')} "
+                            f"exp={vs.get('expiry', '?')}{dte_str}{side_str}{near_str}{spread_str} "
+                            f"vol={vs.get('volume', 0):,} vs OI={vs.get('open_interest', 0):,} "
+                            f"({vs.get('vol_oi_ratio', 0):.1f}x){val_str}{big_str}\n"
+                        )
+                return out
+
+            all_tf = flow_data.get("ticker_flow") or []
+            if all_tf:
+                spike_cap = 1 if is_qwen else 2
+                stock_tf = [t for t in all_tf if t.get("category") == "single_stock"]
+                etf_tf = [t for t in all_tf if t.get("category") == "index_etf"]
+                if stock_tf or etf_tf:
+                    if stock_tf:
+                        signal_context += "Single-Stock Flow (directional):\n"
+                        signal_context += _fmt_ticker_flow(stock_tf[:(6 if is_qwen else 10)], spike_cap)
+                    if etf_tf:
+                        signal_context += "Index / Macro ETF Flow:\n"
+                        signal_context += _fmt_ticker_flow(etf_tf[:(4 if is_qwen else 10)], spike_cap)
+                else:
+                    signal_context += "Notable ticker flow (sorted by unusual dollar premium):\n"
+                    signal_context += _fmt_ticker_flow(all_tf[:(10 if is_qwen else 20)], spike_cap)
+
+            feed_rows = [r for r in (flow_data.get("flow_feed") or []) if not r.get("near_expiry") and r.get("largest_trade_usd", 0) > 0]
+            if feed_rows:
+                signal_context += "Latest Unusual Prints Tape (chronological NY time, >2 DTE):\n"
+                for fr in feed_rows[:(5 if is_qwen else 12)]:
+                    side_s = f" [{fr['side']}]" if fr.get("side") else ""
+                    sp_s = f" [{fr['multi_leg']}]" if fr.get("multi_leg") else ""
+                    signal_context += (
+                        f"  * {fr.get('largest_trade_time_ny', '-')} NY | {fr.get('ticker', '?')} {fr.get('type', '?').upper()} "
+                        f"${fr.get('strike', '?')} exp={fr.get('expiry', '?')} ({fr.get('dte', '?')}d){side_s}{sp_s} | "
+                        f"biggest=${fr.get('largest_trade_usd', 0):,} ({fr.get('largest_trade_contracts', 0):,} cts), "
+                        f"time_val=${fr.get('time_value_usd', 0):,}, vol/OI={fr.get('vol_oi_ratio', 0)}x\n"
+                    )
             if flow_data.get("tavily_flow_intel"):
                 for ti in flow_data["tavily_flow_intel"][:3]:
                     signal_context += f"Flow Intel: {ti.get('summary', '')[:300]}\n"

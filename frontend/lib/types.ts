@@ -98,6 +98,86 @@ export interface AnalysisReport {
   notFound?: boolean; // backwards compat for ungenerated days
 }
 
+export interface FlowSentimentSummary {
+  put_call_ratio: number | null;
+  overall_direction: string;
+  total_call_volume: number;
+  total_put_volume: number;
+  total_call_premium_usd: number;
+  total_put_premium_usd: number;
+}
+
+export interface FlowSpikeItem {
+  ticker?: string;
+  category?: "single_stock" | "index_etf" | string;
+  type: "call" | "put" | string;
+  strike: number;
+  expiry: string;
+  dte?: number | null;
+  trading_dte?: number | null;
+  near_expiry?: boolean;
+  stock_price?: number;
+  itm_pct?: number;
+  volume: number;
+  open_interest: number;
+  vol_oi_ratio: number;
+  time_value_usd?: number;
+  notional_usd?: number;
+  last_price?: number;
+  contract?: string;
+  side?: "ASK" | "BID" | "MID" | string | null;
+  largest_trade_contracts?: number;
+  largest_trade_usd?: number;
+  largest_trade_time_ny?: string;
+  largest_trade_price?: number;
+  multi_leg?: string;
+  iv30?: number | null;
+  net_gex_millions?: number | null;
+}
+
+export interface FlowTickerSummary {
+  ticker: string;
+  category?: "single_stock" | "index_etf" | string;
+  source?: string;
+  spot_price?: number | null;
+  iv30?: number | null;
+  iv30_change_pct?: number | null;
+  total_call_volume: number;
+  total_put_volume: number;
+  ticker_pc_ratio: number;
+  call_premium_usd: number;
+  put_premium_usd: number;
+  net_gex_millions?: number | null;
+  call_wall?: number | null;
+  put_wall?: number | null;
+  finra_short_pct?: number | null;
+  finra_short_date?: string | null;
+  volume_spikes: FlowSpikeItem[];
+}
+
+export interface FlowSignalDocument {
+  id?: string;
+  date: string;
+  s3Date?: string;
+  scraped_at?: string;
+  data_as_of_ny?: string | null;
+  cboe_scraped_at?: string | null;
+  aggregate_put_call_ratio?: number | null;
+  cboe_market_ratios?: Record<string, number>;
+  market_sentiment?: {
+    overall_direction: string;
+    total_call_volume: number;
+    total_put_volume: number;
+    total_call_premium_usd: number;
+    total_put_premium_usd: number;
+  };
+  single_stock_sentiment?: FlowSentimentSummary;
+  index_etf_sentiment?: FlowSentimentSummary;
+  ticker_flow: FlowTickerSummary[];
+  flow_feed: FlowSpikeItem[];
+  notFound?: boolean;
+}
+
 export const BOT_COLORS = [
   "#818cf8", // indigo
   "#a855f7", // purple
@@ -164,6 +244,11 @@ export function botDisplayName(name: string): string {
     return `${prefix} ${model}`;
   }
   return name.replace(/_/g, " ");
+}
+
+/** Feed display name: strips Open/Close prefix since trigger ("at open" / "before close") is shown next to it. */
+export function feedBotDisplayName(name: string): string {
+  return botDisplayName(name).replace(/^(Open|Close)\s+/i, "");
 }
 
 export interface LiveTradeMessage extends Trade {
@@ -263,12 +348,12 @@ export function strategyFromBotName(name: string): string {
   return "General";
 }
 
-/** Whether a bot trades at market open or market close. */
-export function isCloseSessionBot(name: string): boolean {
-  return (
-    name.startsWith("close_") ||
-    name.startsWith("fed_") ||
-    name.startsWith("flow_") ||
-    name.startsWith("conf_")
-  );
+/** Session tag for single-session bots; null for bots that run in both open and close. */
+export function botSessionTag(name: string): "open" | "close" | null {
+  if (name.startsWith("fed_") || name.startsWith("flow_") || name.startsWith("conf_")) {
+    return null;
+  }
+  if (name.startsWith("close_")) return "close";
+  if (name.startsWith("open_"))  return "open";
+  return null;
 }

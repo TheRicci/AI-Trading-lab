@@ -27,7 +27,9 @@ resource "aws_lambda_permission" "fed_scraper_scheduler" {
   source_arn    = aws_scheduler_schedule.fed_scraper.arn
 }
 
-# Flow scraper: offset by 1 hour from fed scraper
+# Flow scraper: every 15 minutes across US market hours (13:00-21:45 UTC Mon-Fri)
+# to power the live CheddarFlow-style feed & morning/close bot runs.
+# Alpaca runs every 15m; CBOE/FINRA overlay caches for 55m inside S3.
 resource "aws_scheduler_schedule" "flow_scraper" {
   name       = "flow-scraper-schedule"
   group_name = "default"
@@ -36,7 +38,7 @@ resource "aws_scheduler_schedule" "flow_scraper" {
     mode = "OFF"
   }
 
-  schedule_expression          = "cron(0 12,14,16,18,20 ? * MON-FRI *)"
+  schedule_expression          = "cron(0,15,30,45 13-21 ? * MON-FRI *)"
   schedule_expression_timezone = "UTC"
 
   target {
@@ -55,12 +57,46 @@ resource "aws_lambda_permission" "flow_scraper_scheduler" {
   source_arn    = aws_scheduler_schedule.flow_scraper.arn
 }
 
+# ── Bot open-session (morning) schedules ─────────────────────────────
+# Runs at 15:20+ UTC (10:20 AM EST / 11:20 AM EDT), right after the 15:00 UTC
+# fed-scraper and 15:15 UTC flow-scraper finish so live morning quotes and
+# options flow are available year-round across both DST and standard time.
+resource "aws_scheduler_schedule" "bot_open" {
+  for_each = { for k, v in var.bots : k => v if contains(v.allowed_sessions, "open") }
+
+  name       = "bot-open-${replace(each.key, "_", "-")}"
+  group_name = "default"
+
+  flexible_time_window {
+    mode = "OFF"
+  }
+
+  schedule_expression          = "cron(${20 + each.value.schedule_offset_minutes} 15 ? * MON-FRI *)"
+  schedule_expression_timezone = "UTC"
+
+  target {
+    arn      = aws_lambda_function.bot[each.key].arn
+    role_arn = aws_iam_role.scheduler_exec.arn
+
+    input = jsonencode({ session = "open" })
+  }
+}
+
+resource "aws_lambda_permission" "bot_open_scheduler" {
+  for_each = { for k, v in var.bots : k => v if contains(v.allowed_sessions, "open") }
+
+  statement_id  = "AllowOpenScheduler"
+  action        = "lambda:InvokeFunction"
+  function_name = aws_lambda_function.bot[each.key].function_name
+  principal     = "scheduler.amazonaws.com"
+  source_arn    = aws_scheduler_schedule.bot_open[each.key].arn
+}
+
 # ── Bot close-session schedules ──────────────────────────────────────
-# One schedule per bot. Gemini bots are staggered via schedule_offset_minutes
-# (fed_gemini=19:30, flow_gemini=19:32, conf_gemini=19:34) so they don't
-# all hit the free-tier Gemini quota simultaneously. Groq bots all use offset=0.
+# Runs at 19:30+ UTC using the same schedule_offset_minutes stagger
+# (Gemini: 0/6/12 min -> 19:30/36/42; Groq conf bots: +2 min -> 19:32).
 resource "aws_scheduler_schedule" "bot_close" {
-  for_each = var.bots
+  for_each = { for k, v in var.bots : k => v if contains(v.allowed_sessions, "close") }
 
   name       = "bot-close-${replace(each.key, "_", "-")}"
   group_name = "default"
@@ -81,7 +117,7 @@ resource "aws_scheduler_schedule" "bot_close" {
 }
 
 resource "aws_lambda_permission" "bot_close_scheduler" {
-  for_each = var.bots
+  for_each = { for k, v in var.bots : k => v if contains(v.allowed_sessions, "close") }
 
   statement_id  = "AllowCloseScheduler"
   action        = "lambda:InvokeFunction"

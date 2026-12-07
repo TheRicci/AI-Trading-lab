@@ -8,6 +8,14 @@ import { botColorFor } from "@/lib/types";
 type Cloud = "aws" | "azure";
 type Session = "open" | "close" | "scraper";
 
+interface BotSession {
+  session: "open" | "close";
+  /** UTC time, e.g. "15:20" */
+  utcTime: string;
+  /** ET time, e.g. "11:20 AM" */
+  etTime: string;
+}
+
 interface BotDef {
   id: string;
   displayName: string;
@@ -16,12 +24,9 @@ interface BotDef {
   model: string;
   provider: string;
   cloud: Cloud;
-  session: Session;
-  /** UTC time, e.g. "19:30" */
-  utcTime: string;
-  /** ET time, e.g. "3:30 PM" */
-  etTime: string;
+  sessions: BotSession[];
   offsetMinutes?: number;
+  offsetReason?: string;
   color: string;
 }
 
@@ -45,12 +50,10 @@ const BOTS: BotDef[] = [
     displayName: "Open Gemini",
     strategy: "General",
     strategyGroup: "Open",
-    model: "Gemini 3.6 Flash",
+    model: "Gemini 2.5 Flash",
     provider: "Google Gemini",
     cloud: "azure",
-    session: "open",
-    utcTime: "13:30",
-    etTime: "9:30 AM",
+    sessions: [{ session: "open", utcTime: "13:30", etTime: "9:30 AM" }],
     color: botColorFor("open_gemini"),
   },
   {
@@ -61,9 +64,7 @@ const BOTS: BotDef[] = [
     model: "GPT-OSS 120B",
     provider: "Groq + Tavily",
     cloud: "azure",
-    session: "open",
-    utcTime: "13:30",
-    etTime: "9:30 AM",
+    sessions: [{ session: "open", utcTime: "13:30", etTime: "9:30 AM" }],
     color: botColorFor("open_gptoss"),
   },
   {
@@ -74,9 +75,7 @@ const BOTS: BotDef[] = [
     model: "Qwen 3.8 27B",
     provider: "Groq + Tavily",
     cloud: "azure",
-    session: "open",
-    utcTime: "13:30",
-    etTime: "9:30 AM",
+    sessions: [{ session: "open", utcTime: "13:30", etTime: "9:30 AM" }],
     color: botColorFor("open_qwen"),
   },
   {
@@ -87,9 +86,7 @@ const BOTS: BotDef[] = [
     model: "Gemini 2.5 Flash",
     provider: "Google Gemini",
     cloud: "azure",
-    session: "close",
-    utcTime: "19:30",
-    etTime: "3:30 PM",
+    sessions: [{ session: "close", utcTime: "19:30", etTime: "3:30 PM" }],
     color: botColorFor("close_gemini"),
   },
   {
@@ -100,9 +97,7 @@ const BOTS: BotDef[] = [
     model: "GPT-OSS 120B",
     provider: "Groq + Tavily",
     cloud: "azure",
-    session: "close",
-    utcTime: "19:30",
-    etTime: "3:30 PM",
+    sessions: [{ session: "close", utcTime: "19:30", etTime: "3:30 PM" }],
     color: botColorFor("close_gptoss"),
   },
   {
@@ -113,12 +108,10 @@ const BOTS: BotDef[] = [
     model: "Qwen 3.8 27B",
     provider: "Groq + Tavily",
     cloud: "azure",
-    session: "close",
-    utcTime: "19:30",
-    etTime: "3:30 PM",
+    sessions: [{ session: "close", utcTime: "19:30", etTime: "3:30 PM" }],
     color: botColorFor("close_qwen"),
   },
-  // ── AWS bots ─────────────────────────────────────────────────────────────
+  // ── AWS bots (all run both open @ 15:20+ UTC & close @ 19:30+ UTC) ───────
   {
     id: "fed_gemini",
     displayName: "Fed Gemini",
@@ -127,9 +120,10 @@ const BOTS: BotDef[] = [
     model: "Gemini 3.8 Flash",
     provider: "Google Gemini",
     cloud: "aws",
-    session: "close",
-    utcTime: "19:30",
-    etTime: "3:30 PM",
+    sessions: [
+      { session: "open", utcTime: "15:20", etTime: "11:20 AM" },
+      { session: "close", utcTime: "19:30", etTime: "3:30 PM" },
+    ],
     offsetMinutes: 0,
     color: botColorFor("fed_gemini"),
   },
@@ -141,9 +135,10 @@ const BOTS: BotDef[] = [
     model: "GPT-OSS 120B",
     provider: "Groq + Tavily",
     cloud: "aws",
-    session: "close",
-    utcTime: "19:30",
-    etTime: "3:30 PM",
+    sessions: [
+      { session: "open", utcTime: "15:20", etTime: "11:20 AM" },
+      { session: "close", utcTime: "19:30", etTime: "3:30 PM" },
+    ],
     offsetMinutes: 0,
     color: botColorFor("fed_gptoss"),
   },
@@ -155,10 +150,12 @@ const BOTS: BotDef[] = [
     model: "Gemini 3.8 Flash",
     provider: "Google Gemini",
     cloud: "aws",
-    session: "close",
-    utcTime: "19:32",
-    etTime: "3:32 PM",
-    offsetMinutes: 2,
+    sessions: [
+      { session: "open", utcTime: "15:26", etTime: "11:26 AM" },
+      { session: "close", utcTime: "19:36", etTime: "3:36 PM" },
+    ],
+    offsetMinutes: 6,
+    offsetReason: "Gemini quota stagger",
     color: botColorFor("flow_gemini"),
   },
   {
@@ -169,9 +166,10 @@ const BOTS: BotDef[] = [
     model: "Qwen 3.8 27B",
     provider: "Groq + Tavily",
     cloud: "aws",
-    session: "close",
-    utcTime: "19:30",
-    etTime: "3:30 PM",
+    sessions: [
+      { session: "open", utcTime: "15:20", etTime: "11:20 AM" },
+      { session: "close", utcTime: "19:30", etTime: "3:30 PM" },
+    ],
     offsetMinutes: 0,
     color: botColorFor("flow_qwen"),
   },
@@ -183,10 +181,12 @@ const BOTS: BotDef[] = [
     model: "Gemini 3.8 Flash",
     provider: "Google Gemini",
     cloud: "aws",
-    session: "close",
-    utcTime: "19:34",
-    etTime: "3:34 PM",
-    offsetMinutes: 4,
+    sessions: [
+      { session: "open", utcTime: "15:32", etTime: "11:32 AM" },
+      { session: "close", utcTime: "19:42", etTime: "3:42 PM" },
+    ],
+    offsetMinutes: 12,
+    offsetReason: "Gemini quota stagger",
     color: botColorFor("conf_gemini"),
   },
   {
@@ -197,10 +197,12 @@ const BOTS: BotDef[] = [
     model: "GPT-OSS 120B",
     provider: "Groq + Tavily",
     cloud: "aws",
-    session: "close",
-    utcTime: "19:30",
-    etTime: "3:30 PM",
-    offsetMinutes: 0,
+    sessions: [
+      { session: "open", utcTime: "15:22", etTime: "11:22 AM" },
+      { session: "close", utcTime: "19:32", etTime: "3:32 PM" },
+    ],
+    offsetMinutes: 2,
+    offsetReason: "Groq stagger",
     color: botColorFor("conf_gptoss"),
   },
   {
@@ -211,10 +213,12 @@ const BOTS: BotDef[] = [
     model: "Qwen 3.8 27B",
     provider: "Groq + Tavily",
     cloud: "aws",
-    session: "close",
-    utcTime: "19:30",
-    etTime: "3:30 PM",
-    offsetMinutes: 0,
+    sessions: [
+      { session: "open", utcTime: "15:22", etTime: "11:22 AM" },
+      { session: "close", utcTime: "19:32", etTime: "3:32 PM" },
+    ],
+    offsetMinutes: 2,
+    offsetReason: "Groq stagger",
     color: botColorFor("conf_qwen"),
   },
 ];
@@ -235,10 +239,10 @@ const SCRAPERS: ScraperDef[] = [
     displayName: "Flow Scraper",
     cloud: "aws",
     session: "scraper",
-    utcTimes: ["12:00", "14:00", "16:00", "18:00", "20:00"],
-    etTimes: ["8:00 AM", "10:00 AM", "12:00 PM", "2:00 PM", "4:00 PM"],
+    utcTimes: ["13:00–21:45 (15m)"],
+    etTimes: ["9:00 AM–4:45 PM (15m)"],
     color: "#22d3ee",
-    description: "Scrapes unusual options sweeps, blocks & put/call ratios",
+    description: "Alpaca OPRA sweeps/prints every 15m + 60m-cached CBOE & FINRA overlay",
   },
 ];
 
@@ -292,9 +296,9 @@ function SessionPill({ session }: { session: Session }) {
 
 // ── Timeline bar helpers ─────────────────────────────────────────────────────
 
-/** Trading day: 9:30 AM – 4:30 PM ET — we show 7:00–21:00 UTC (7h window → 420 min) */
-const TIMELINE_START_UTC = 7 * 60; // 7:00 UTC
-const TIMELINE_END_UTC   = 21 * 60; // 21:00 UTC
+/** Trading day timeline: 7:00–21:00 UTC */
+const TIMELINE_START_UTC = 7 * 60;
+const TIMELINE_END_UTC   = 21 * 60;
 const TIMELINE_MINS      = TIMELINE_END_UTC - TIMELINE_START_UTC;
 
 function utcToMinutes(hhmm: string): number {
@@ -316,7 +320,6 @@ const TICKS = Array.from({ length: 15 }, (_, i) => {
 });
 
 // ── Market zone highlights ───────────────────────────────────────────────────
-// Pre-market 9:00–9:30 ET = 13:00–13:30 UTC, Open session 13:30–19:30, Close 19:30–20:00
 const MARKET_ZONES = [
   { label: "Pre-Market", startUTC: "13:00", endUTC: "13:30", color: "rgba(56,189,248,0.04)" },
   { label: "Market Open", startUTC: "13:30", endUTC: "19:30", color: "rgba(34,197,94,0.04)" },
@@ -326,7 +329,11 @@ const MARKET_ZONES = [
 // ── Bot row in timeline ───────────────────────────────────────────────────────
 
 function TimelineRow({ bot, index }: { bot: BotDef; index: number }) {
-  const pct = timelinePct(bot.utcTime);
+  const rightLabel =
+    bot.sessions.length === 1
+      ? `${bot.sessions[0].etTime} ET`
+      : `×2 · ${bot.sessions.map((s) => s.etTime.replace(" AM", "a").replace(" PM", "p")).join(" / ")}`;
+
   return (
     <motion.div
       initial={{ opacity: 0, x: -8 }}
@@ -350,31 +357,36 @@ function TimelineRow({ bot, index }: { bot: BotDef; index: number }) {
         {/* Track line */}
         <div className="absolute inset-y-[9px] inset-x-0 h-px bg-border-hi" />
 
-        {/* Event dot */}
-        <motion.div
-          initial={{ scale: 0 }}
-          animate={{ scale: 1 }}
-          transition={{ type: "spring", stiffness: 400, damping: 20, delay: 0.15 + index * 0.03 }}
-          className="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-3 h-3 rounded-full border-2 border-bg"
-          style={{
-            left: `${pct}%`,
-            backgroundColor: bot.color,
-            boxShadow: `0 0 10px ${bot.color}80`,
-          }}
-        />
-
-        {/* UTC label */}
-        <span
-          className="absolute -top-0 font-mono text-[8px] -translate-x-1/2 whitespace-nowrap"
-          style={{ left: `${pct}%`, color: bot.color + "cc" }}
-        >
-          {bot.utcTime} UTC
-        </span>
+        {bot.sessions.map((s) => {
+          const pct = timelinePct(s.utcTime);
+          return (
+            <div key={s.session}>
+              <motion.div
+                initial={{ scale: 0 }}
+                animate={{ scale: 1 }}
+                transition={{ type: "spring", stiffness: 400, damping: 20, delay: 0.15 + index * 0.03 }}
+                className="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-3 h-3 rounded-full border-2 border-bg"
+                style={{
+                  left: `${pct}%`,
+                  backgroundColor: bot.color,
+                  boxShadow: `0 0 10px ${bot.color}80`,
+                }}
+                title={`${bot.displayName} (${s.session}) — ${s.utcTime} UTC / ${s.etTime} ET`}
+              />
+              <span
+                className="absolute -top-0 font-mono text-[8px] -translate-x-1/2 whitespace-nowrap"
+                style={{ left: `${pct}%`, color: bot.color + "cc" }}
+              >
+                {s.utcTime}
+              </span>
+            </div>
+          );
+        })}
       </div>
 
       {/* ET label */}
-      <div className="w-[72px] flex-shrink-0 text-right">
-        <span className="font-mono text-[9px] text-dim">{bot.etTime} ET</span>
+      <div className="w-[110px] flex-shrink-0 text-right">
+        <span className="font-mono text-[9px] text-dim">{rightLabel}</span>
       </div>
     </motion.div>
   );
@@ -386,14 +398,16 @@ export default function SchedulePage() {
   const azureBots = BOTS.filter((b) => b.cloud === "azure");
   const awsBots   = BOTS.filter((b) => b.cloud === "aws");
 
-  const azureOpen  = azureBots.filter((b) => b.session === "open");
-  const azureClose = azureBots.filter((b) => b.session === "close");
-  const awsClose   = awsBots.filter((b) => b.session === "close");
+  const azureOpen  = azureBots.filter((b) => b.sessions.some((s) => s.session === "open"));
+  const azureClose = azureBots.filter((b) => b.sessions.some((s) => s.session === "close"));
 
-  const totalBots    = BOTS.length;
-  const totalAws     = awsBots.length + SCRAPERS.length;
-  const totalAzure   = azureBots.length;
-  const fireingsPerDay = totalBots + SCRAPERS.reduce((s, sc) => s + sc.utcTimes.length, 0) + 1; // +1 analysis
+  const totalBots      = BOTS.length;
+  const totalAws       = awsBots.length + SCRAPERS.length;
+  const totalAzure     = azureBots.length;
+  const triggersPerDay =
+    BOTS.reduce((sum, b) => sum + b.sessions.length, 0) +
+    SCRAPERS.reduce((sum, sc) => sum + sc.utcTimes.length, 0) +
+    1; // +1 daily analysis
 
   return (
     <div className="max-w-[1100px] mx-auto space-y-10">
@@ -405,7 +419,7 @@ export default function SchedulePage() {
           Bot Schedule
         </h1>
         <p className="mt-2 max-w-[560px] text-[13px] leading-relaxed text-secondary">
-          Every bot, its cloud provider, session window, and exact trigger time — all in one place. All times shown in UTC with the ET equivalent.
+          Every bot, its cloud provider, session windows, and exact trigger times — all in one place. All times shown in UTC with the ET equivalent.
         </p>
 
         {/* Stats ribbon */}
@@ -414,7 +428,7 @@ export default function SchedulePage() {
             { label: "Total Bots", value: totalBots },
             { label: "AWS Lambda", value: totalAws },
             { label: "Azure Functions", value: totalAzure },
-            { label: "Triggers / Day", value: fireingsPerDay },
+            { label: "Triggers / Day", value: triggersPerDay },
             { label: "Market Days / Week", value: 5 },
           ].map((s) => (
             <div key={s.label} className="card px-4 py-2.5 flex items-baseline gap-2.5">
@@ -447,7 +461,7 @@ export default function SchedulePage() {
         </div>
 
         {/* Tick header */}
-        <div className="relative ml-[133px] mr-[76px] h-5 mb-1">
+        <div className="relative ml-[133px] mr-[114px] h-5 mb-1">
           {TICKS.map((tick) => (
             <span
               key={tick.label}
@@ -460,7 +474,7 @@ export default function SchedulePage() {
         </div>
 
         {/* Zone backgrounds */}
-        <div className="relative ml-[133px] mr-[76px] h-1 mb-2 rounded overflow-hidden">
+        <div className="relative ml-[133px] mr-[114px] h-1 mb-2 rounded overflow-hidden">
           {MARKET_ZONES.map((z) => {
             const left = timelinePct(z.startUTC);
             const right = 100 - timelinePct(z.endUTC);
@@ -487,10 +501,10 @@ export default function SchedulePage() {
               style={{ left: `${timelinePct("12:00")}%`, boxShadow: "0 0 10px #c084fc80" }}
             />
             <span className="absolute -top-0 font-mono text-[8px] -translate-x-1/2 text-purple-400/80 whitespace-nowrap" style={{ left: `${timelinePct("12:00")}%` }}>
-              12:00 UTC
+              12:00
             </span>
           </div>
-          <div className="w-[72px] flex-shrink-0 text-right">
+          <div className="w-[110px] flex-shrink-0 text-right">
             <span className="font-mono text-[9px] text-dim">8:00 AM ET</span>
           </div>
         </div>
@@ -507,9 +521,9 @@ export default function SchedulePage() {
 
         {/* AWS bots */}
         <div className="mb-1">
-          <span className="font-mono text-[8px] text-orange-400/60 uppercase tracking-widest ml-[133px]">AWS ·</span>
+          <span className="font-mono text-[8px] text-orange-400/60 uppercase tracking-widest ml-[133px]">AWS · Open &amp; Close</span>
         </div>
-        {awsClose.map((bot, i) => (
+        {awsBots.map((bot, i) => (
           <TimelineRow key={bot.id} bot={bot} index={i} />
         ))}
 
@@ -519,7 +533,7 @@ export default function SchedulePage() {
             key={sc.id}
             initial={{ opacity: 0, x: -8 }}
             animate={{ opacity: 1, x: 0 }}
-            transition={{ duration: 0.3, delay: (awsClose.length + si) * 0.03 }}
+            transition={{ duration: 0.3, delay: (awsBots.length + si) * 0.03 }}
             className="relative flex items-center gap-3 py-1.5"
           >
             <div className="w-[130px] flex-shrink-0 flex items-center gap-2">
@@ -540,10 +554,11 @@ export default function SchedulePage() {
                     boxShadow: `0 0 6px ${sc.color}60`,
                     opacity: 0.7 + ti * 0.06,
                   }}
+                  title={`${sc.displayName} — ${t} UTC / ${sc.etTimes[ti]} ET`}
                 />
               ))}
             </div>
-            <div className="w-[72px] flex-shrink-0 text-right">
+            <div className="w-[110px] flex-shrink-0 text-right">
               <span className="font-mono text-[9px] text-dim">×{sc.utcTimes.length} / day</span>
             </div>
           </motion.div>
@@ -561,7 +576,6 @@ export default function SchedulePage() {
           {azureBots.map((bot, i) => (
             <BotScheduleCard key={bot.id} bot={bot} index={i} />
           ))}
-          {/* Analysis card */}
           <AnalysisCard index={azureBots.length} />
         </div>
       </section>
@@ -603,7 +617,7 @@ export default function SchedulePage() {
           </div>
           <div>
             <p className="font-mono text-[9px] text-orange-400 uppercase tracking-widest mb-1">AWS Lambda + EventBridge</p>
-            <p>Each AWS bot is an independent Lambda with its own EventBridge Scheduler rule. Gemini bots are staggered (fed→flow→conf, +2 min apart) to avoid free-tier quota collisions. Scrapers run every 2 hours during market hours to pre-populate signal data into S3 before each close review.</p>
+            <p>Each AWS bot runs twice daily (Mon–Fri) via independent EventBridge Scheduler rules: morning open at 15:20+ UTC (10:20 AM EST / 11:20 AM EDT) and market close at 19:30+ UTC. Gemini bots are staggered (+0 / +6 / +12 min) and Groq confluence bots (+2 min) to avoid quota collisions. Flow Scraper runs at :15 past 14, 15, 17, 19 UTC right ahead of both sessions.</p>
           </div>
           <div>
             <p className="font-mono text-[9px] text-purple-400 uppercase tracking-widest mb-1">Analysis Report</p>
@@ -611,7 +625,7 @@ export default function SchedulePage() {
           </div>
           <div>
             <p className="font-mono text-[9px] text-secondary uppercase tracking-widest mb-1">DST Note</p>
-            <p>Azure schedules use UTC and are not DST-aware. During Eastern Standard Time (Nov–Mar) the market open fires at 14:30 UTC (9:30 AM ET) and close at 20:30 UTC. AWS Scheduler uses a fixed UTC expression matching DST hours.</p>
+            <p>All scheduler crons run in fixed UTC. Azure timers target EDT (13:30 / 19:30 UTC) and shift by 1 hour in EST (Nov–Mar). AWS morning runs at 15:20+ UTC (10:20 AM EST / 11:20 AM EDT) ensure live quotes and options flow are active year-round.</p>
           </div>
         </div>
       </section>
@@ -643,7 +657,9 @@ function BotScheduleCard({ bot, index }: { bot: BotDef; index: number }) {
             <span className="font-mono text-[12px] font-semibold leading-tight truncate" style={{ color: bot.color }}>
               {bot.displayName}
             </span>
-            <SessionPill session={bot.session} />
+            {bot.sessions.map((s) => (
+              <SessionPill key={s.session} session={s.session} />
+            ))}
           </div>
           <div className="flex items-center gap-1.5 mt-0.5 flex-wrap">
             <span className="font-mono text-[9px] text-dim uppercase tracking-widest">{bot.strategy}</span>
@@ -654,16 +670,31 @@ function BotScheduleCard({ bot, index }: { bot: BotDef; index: number }) {
       </div>
 
       {/* Time block */}
-      <div className="mt-3 flex gap-3">
-        <div className="flex-1 bg-surface rounded-md px-3 py-2 border border-border">
-          <div className="font-mono text-[8px] text-dim uppercase tracking-widest mb-0.5">UTC</div>
-          <div className="num text-[15px] font-semibold text-ink">{bot.utcTime}</div>
+      {bot.sessions.length === 1 ? (
+        <div className="mt-3 flex gap-3">
+          <div className="flex-1 bg-surface rounded-md px-3 py-2 border border-border">
+            <div className="font-mono text-[8px] text-dim uppercase tracking-widest mb-0.5">UTC</div>
+            <div className="num text-[15px] font-semibold text-ink">{bot.sessions[0].utcTime}</div>
+          </div>
+          <div className="flex-1 bg-surface rounded-md px-3 py-2 border border-border">
+            <div className="font-mono text-[8px] text-dim uppercase tracking-widest mb-0.5">Eastern</div>
+            <div className="num text-[15px] font-semibold text-ink">{bot.sessions[0].etTime}</div>
+          </div>
         </div>
-        <div className="flex-1 bg-surface rounded-md px-3 py-2 border border-border">
-          <div className="font-mono text-[8px] text-dim uppercase tracking-widest mb-0.5">Eastern</div>
-          <div className="num text-[15px] font-semibold text-ink">{bot.etTime}</div>
+      ) : (
+        <div className="mt-3 grid grid-cols-2 gap-2">
+          {bot.sessions.map((s) => (
+            <div key={s.session} className="bg-surface rounded-md px-3 py-2 border border-border">
+              <div className="flex items-center justify-between mb-0.5">
+                <span className="font-mono text-[8px] text-dim uppercase tracking-widest">{s.session}</span>
+                <span className="font-mono text-[8px] text-dim">UTC</span>
+              </div>
+              <div className="num text-[14px] font-semibold text-ink">{s.utcTime}</div>
+              <div className="font-mono text-[9px] text-dim mt-0.5">{s.etTime} ET</div>
+            </div>
+          ))}
         </div>
-      </div>
+      )}
 
       {/* Model + provider */}
       <div className="mt-3 flex flex-col gap-1">
@@ -682,7 +713,9 @@ function BotScheduleCard({ bot, index }: { bot: BotDef; index: number }) {
         {bot.offsetMinutes !== undefined && bot.offsetMinutes > 0 && (
           <div className="flex items-center gap-2">
             <span className="font-mono text-[8px] text-dim uppercase w-14 tracking-widest flex-shrink-0">Offset</span>
-            <span className="font-mono text-[10px] text-amber">+{bot.offsetMinutes} min (quota stagger)</span>
+            <span className="font-mono text-[10px] text-amber">
+              +{bot.offsetMinutes} min ({bot.offsetReason ?? "stagger"})
+            </span>
           </div>
         )}
       </div>
