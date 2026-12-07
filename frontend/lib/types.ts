@@ -151,6 +151,7 @@ export interface FlowTickerSummary {
   call_wall?: number | null;
   put_wall?: number | null;
   finra_short_pct?: number | null;
+  short_vol_pct?: number | null;
   finra_short_date?: string | null;
   volume_spikes: FlowSpikeItem[];
 }
@@ -162,8 +163,10 @@ export interface FlowSignalDocument {
   scraped_at?: string;
   data_as_of_ny?: string | null;
   cboe_scraped_at?: string | null;
+  ratios_updated_at?: string | null;
   aggregate_put_call_ratio?: number | null;
   cboe_market_ratios?: Record<string, number>;
+  market_ratios?: Record<string, number>;
   market_sentiment?: {
     overall_direction: string;
     total_call_volume: number;

@@ -604,6 +604,39 @@ def _check_flow_auth(req: func.HttpRequest) -> func.HttpResponse | None:
     return None
 
 
+def _sanitize_flow_doc(doc: dict) -> dict:
+    """Strip internal data-provider names before returning /api/flow to clients."""
+    clean = dict(doc)
+    ratios = clean.pop("cboe_market_ratios", None)
+    if ratios is not None:
+        clean["market_ratios"] = ratios
+    scraped = clean.pop("cboe_scraped_at", None)
+    if scraped is not None:
+        clean["ratios_updated_at"] = scraped
+
+    # Rename/strip provider-specific keys on ticker_flow & flow_feed
+    cleaned_tickers = []
+    for tf in clean.get("ticker_flow") or []:
+        t = dict(tf)
+        t.pop("source", None)
+        t.pop("finra_short_date", None)
+        short_pct = t.pop("finra_short_pct", None)
+        if short_pct is not None:
+            t["short_vol_pct"] = short_pct
+        t["volume_spikes"] = [
+            {k: v for k, v in vs.items() if k != "source"}
+            for vs in (t.get("volume_spikes") or [])
+        ]
+        cleaned_tickers.append(t)
+    clean["ticker_flow"] = cleaned_tickers
+
+    clean["flow_feed"] = [
+        {k: v for k, v in row.items() if k != "source"}
+        for row in (clean.get("flow_feed") or [])
+    ]
+    return clean
+
+
 @app.route(route="flow", methods=["GET"])
 def flow_latest_or_date(req: func.HttpRequest) -> func.HttpResponse:
     auth_err = _check_flow_auth(req)
@@ -629,7 +662,7 @@ def flow_latest_or_date(req: func.HttpRequest) -> func.HttpResponse:
         if not items:
             return _json_response({"notFound": True, "flow_feed": [], "ticker_flow": []}, status_code=404, max_age=0, cache_status="MISS")
 
-        body = json.dumps(items[0])
+        body = json.dumps(_sanitize_flow_doc(items[0]))
         _cache_set(cache_key, body)
         return _json_response(body, max_age=30, swr=60, cache_status="MISS")
     except Exception as e:

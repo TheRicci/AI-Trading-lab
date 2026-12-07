@@ -242,7 +242,7 @@ const SCRAPERS: ScraperDef[] = [
     utcTimes: ["13:00–21:45 (15m)"],
     etTimes: ["9:00 AM–4:45 PM (15m)"],
     color: "#22d3ee",
-    description: "Alpaca OPRA sweeps/prints every 15m + 60m-cached CBOE & FINRA overlay",
+    description: "Scans options sweeps, unusual prints & market put/call ratios every 15m",
   },
 ];
 

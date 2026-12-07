@@ -122,14 +122,15 @@ export function FlowBoard({ initialData, dates, selectedDate }: FlowBoardProps) 
 
   const single = data.single_stock_sentiment;
   const idx = data.index_etf_sentiment;
-  const cboe = data.cboe_market_ratios ?? {};
+  const cboe = data.market_ratios ?? data.cboe_market_ratios ?? {};
+  const ratiosUpdated = data.ratios_updated_at ?? data.cboe_scraped_at;
 
   return (
     <div className="space-y-5">
       {/* ── Top Header & Controls ─────────────────────────────────────────── */}
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border pb-4">
         <div>
-          <div className="overline mb-1">Options Flow Tape · Alpaca OPRA + CBOE/FINRA</div>
+          <div className="overline mb-1">Options Flow Tape · Institutional Sweeps &amp; Structure</div>
           <div className="flex flex-wrap items-baseline gap-3">
             <h1 className="font-mono text-[18px] font-semibold tracking-tight text-ink">
               Unusual Options Activity
@@ -216,9 +217,9 @@ export function FlowBoard({ initialData, dates, selectedDate }: FlowBoardProps) 
         {/* CBOE Official Market Ratios */}
         <div className="card p-4">
           <div className="flex items-center justify-between">
-            <span className="overline">CBOE Daily Market Ratios</span>
+            <span className="overline">Market Put/Call Ratios</span>
             <span className="font-mono text-[10px] text-dim">
-              {data.cboe_scraped_at ? data.cboe_scraped_at.slice(11, 16) + "Z" : ""}
+              {ratiosUpdated ? ratiosUpdated.slice(11, 16) + "Z" : ""}
             </span>
           </div>
           <div className="mt-2.5 grid grid-cols-2 gap-x-4 gap-y-1.5 font-mono text-[11px]">
@@ -368,7 +369,7 @@ export function FlowBoard({ initialData, dates, selectedDate }: FlowBoardProps) 
         <div className="flex items-center justify-between border-b border-border px-4 py-2.5">
           <span className="overline">Unusual Prints Tape ({filteredRows.length} shown)</span>
           <span className="font-mono text-[10px] text-dim">
-            15m+ delayed OPRA · Ranked by latest NY print / time value
+            15m+ delayed · Ranked by latest NY print / time value
           </span>
         </div>
         <div className="overflow-x-auto">
@@ -510,7 +511,7 @@ export function FlowBoard({ initialData, dates, selectedDate }: FlowBoardProps) 
       {/* ── Per-Ticker Structure Table (CBOE + FINRA) ─────────────────────── */}
       <div className="card overflow-hidden">
         <div className="flex items-center justify-between border-b border-border px-4 py-2.5">
-          <span className="overline">Ticker Structure (CBOE Full Chain + FINRA RegSHO)</span>
+          <span className="overline">Ticker Structure &amp; Positioning</span>
           <span className="font-mono text-[10px] text-dim">{filteredTickers.length} tickers</span>
         </div>
         <div className="overflow-x-auto">
@@ -526,7 +527,7 @@ export function FlowBoard({ initialData, dates, selectedDate }: FlowBoardProps) 
                 <th className="px-3 py-2 text-right">IV30</th>
                 <th className="px-3 py-2 text-right">NetGEX</th>
                 <th className="px-3 py-2 text-right">Walls (P / C)</th>
-                <th className="px-3 py-2 text-right">FINRA Short</th>
+                <th className="px-3 py-2 text-right">Short Vol %</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-border/60">
@@ -573,7 +574,7 @@ export function FlowBoard({ initialData, dates, selectedDate }: FlowBoardProps) 
                     {tf.put_wall ?? "—"} / {tf.call_wall ?? "—"}
                   </td>
                   <td className="num px-3 py-2 text-right text-secondary">
-                    {tf.finra_short_pct != null ? `${tf.finra_short_pct}%` : "—"}
+                    {(tf.short_vol_pct ?? tf.finra_short_pct) != null ? `${tf.short_vol_pct ?? tf.finra_short_pct}%` : "—"}
                   </td>
                 </tr>
               ))}

@@ -19,7 +19,7 @@ flowchart TD
 
     subgraph aws["AWS — Scrapers & Signal Bots"]
         EB_FED["EventBridge (11,13,15,17,19 UTC)"] --> FED["fed-scraper<br/>Fed RSS · FinancialJuice · Tavily"]
-        EB_FLOW["EventBridge (every 15m, 13–21 UTC)"] --> FLOW["flow-scraper<br/>Alpaca OPRA (15m) · CBOE & FINRA (60m cache)"]
+        EB_FLOW["EventBridge (every 15m, 13–21 UTC)"] --> FLOW["flow-scraper<br/>Options Flow · Market Ratios · Short Vol"]
         FED --> S3[("S3 Signals Bucket<br/>30-day lifecycle")]
         FLOW --> S3
         FLOW --> COSMOS
@@ -75,9 +75,9 @@ To keep free-tier LLM and Tavily usage minimal, two dedicated AWS Lambda scraper
    - Real-time FinancialJuice RSS (`Fed's <Member>:` quotes) matched across all 19 FOMC participants
    - Fresh Tavily news queries (`topic="news"`, `days=5`, social/profile domains excluded)
    - Merges and deduplicates runs across the day into S3.
-2. **`flow-scraper`** (every 15 min across `13:00–21:45 UTC` Mon–Fri):
-   - **Alpaca Basic (Primary, every 15 min)**: Scans the 20-ticker watchlist (`10` single stocks + `10` index/macro ETFs) for time-value unusual contracts (`≤5%` ITM, `Vol/OI ≥ 2.0x`), fetches individual OPRA delayed trades (`largest_trade_usd` + NY timestamp), detects same-second `SPREAD?` multi-legs, separates `<=2` trading DTE near-expiry from `3–90` DTE swing bets, and merges intraday prints into a chronological `flow_feed` tape
-   - **CBOE + FINRA Overlay (cached 55 min in S3)**: Adds full-chain P/C ratios, `IV30` (+ change %), `NetGEX`, Call/Put Walls, `[ASK]/[BID]/[MID]` contract lean, CBOE Market Ratios, and FINRA RegSHO short %
+2. **`flow-scraper`** (every 15 min across `13:00–21:45 UTC` Mon–Fri, deployed locally):
+   - Scans the 20-ticker watchlist (`10` single stocks + `10` index/macro ETFs) for unusual options contracts (`≤5%` ITM, `Vol/OI ≥ 2.0x`), time-value rankings, largest single prints, multi-leg `SPREAD?` detection, and chronological intraday `flow_feed`
+   - Enriches with full-chain put/call ratios, `IV30`, `NetGEX`, Call/Put Walls, `[ASK]/[BID]/[MID]` lean, market-wide ratios, and short sale volume %
    - Writes to S3 and upserts the live daily document into Azure Cosmos DB (`FlowSignals`) for `/api/flow`
 
 ---
@@ -104,7 +104,7 @@ functions/
   api/                   # Cached REST API + Web PubSub negotiate
 functions-aws/
   fed-scraper/           # Fed speeches, FinancialJuice RSS & Tavily news → S3
-  flow-scraper/          # Alpaca OPRA + 60m-cached CBOE/FINRA flow → S3 & Cosmos DB
+  flow-scraper/          # Local-only options flow scraper → S3 & Cosmos DB
   bot-aws/               # AWS Lambda bot handler (7 Fed/Flow/Confluence bots)
 scripts/
   backtest.py            # Local multi-session backtester & analysis tester
