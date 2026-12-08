@@ -71,7 +71,7 @@ const BOTS: BotDef[] = [
     model: "Gemini 2.5 Flash",
     provider: "Google Gemini",
     cloud: "azure",
-    sessions: [{ session: "open", utcTime: etToUtc(9, 30), etTime: "9:30 AM" }],
+    sessions: [{ session: "open", utcTime: etToUtc(10, 0), etTime: "10:00 AM" }],
     color: botColorFor("open_gemini"),
   },
   {
@@ -82,7 +82,7 @@ const BOTS: BotDef[] = [
     model: "GPT-OSS 120B",
     provider: "Groq + Tavily",
     cloud: "azure",
-    sessions: [{ session: "open", utcTime: etToUtc(9, 30), etTime: "9:30 AM" }],
+    sessions: [{ session: "open", utcTime: etToUtc(10, 0), etTime: "10:00 AM" }],
     color: botColorFor("open_gptoss"),
   },
   {
@@ -93,7 +93,7 @@ const BOTS: BotDef[] = [
     model: "Qwen 3.8 27B",
     provider: "Groq + Tavily",
     cloud: "azure",
-    sessions: [{ session: "open", utcTime: etToUtc(9, 30), etTime: "9:30 AM" }],
+    sessions: [{ session: "open", utcTime: etToUtc(10, 0), etTime: "10:00 AM" }],
     color: botColorFor("open_qwen"),
   },
   {
@@ -129,7 +129,7 @@ const BOTS: BotDef[] = [
     sessions: [{ session: "close", utcTime: etToUtc(15, 30), etTime: "3:30 PM" }],
     color: botColorFor("close_qwen"),
   },
-  // ── AWS bots (America/New_York: open @ 10:20+ AM ET & close @ 3:30+ PM ET) ─
+  // ── AWS bots (America/New_York: open @ 10:00+ AM ET & close @ 3:30+ PM ET) ─
   {
     id: "fed_gemini",
     displayName: "Fed Gemini",
@@ -139,7 +139,7 @@ const BOTS: BotDef[] = [
     provider: "Google Gemini",
     cloud: "aws",
     sessions: [
-      { session: "open", utcTime: etToUtc(10, 20), etTime: "10:20 AM" },
+      { session: "open", utcTime: etToUtc(10, 0), etTime: "10:00 AM" },
       { session: "close", utcTime: etToUtc(15, 30), etTime: "3:30 PM" },
     ],
     offsetMinutes: 0,
@@ -154,7 +154,7 @@ const BOTS: BotDef[] = [
     provider: "Groq + Tavily",
     cloud: "aws",
     sessions: [
-      { session: "open", utcTime: etToUtc(10, 20), etTime: "10:20 AM" },
+      { session: "open", utcTime: etToUtc(10, 0), etTime: "10:00 AM" },
       { session: "close", utcTime: etToUtc(15, 30), etTime: "3:30 PM" },
     ],
     offsetMinutes: 0,
@@ -169,7 +169,7 @@ const BOTS: BotDef[] = [
     provider: "Google Gemini",
     cloud: "aws",
     sessions: [
-      { session: "open", utcTime: etToUtc(10, 26), etTime: "10:26 AM" },
+      { session: "open", utcTime: etToUtc(10, 6), etTime: "10:06 AM" },
       { session: "close", utcTime: etToUtc(15, 36), etTime: "3:36 PM" },
     ],
     offsetMinutes: 6,
@@ -185,7 +185,7 @@ const BOTS: BotDef[] = [
     provider: "Groq + Tavily",
     cloud: "aws",
     sessions: [
-      { session: "open", utcTime: etToUtc(10, 20), etTime: "10:20 AM" },
+      { session: "open", utcTime: etToUtc(10, 0), etTime: "10:00 AM" },
       { session: "close", utcTime: etToUtc(15, 30), etTime: "3:30 PM" },
     ],
     offsetMinutes: 0,
@@ -200,7 +200,7 @@ const BOTS: BotDef[] = [
     provider: "Google Gemini",
     cloud: "aws",
     sessions: [
-      { session: "open", utcTime: etToUtc(10, 32), etTime: "10:32 AM" },
+      { session: "open", utcTime: etToUtc(10, 12), etTime: "10:12 AM" },
       { session: "close", utcTime: etToUtc(15, 42), etTime: "3:42 PM" },
     ],
     offsetMinutes: 12,
@@ -216,7 +216,7 @@ const BOTS: BotDef[] = [
     provider: "Groq + Tavily",
     cloud: "aws",
     sessions: [
-      { session: "open", utcTime: etToUtc(10, 22), etTime: "10:22 AM" },
+      { session: "open", utcTime: etToUtc(10, 2), etTime: "10:02 AM" },
       { session: "close", utcTime: etToUtc(15, 32), etTime: "3:32 PM" },
     ],
     offsetMinutes: 2,
@@ -232,7 +232,7 @@ const BOTS: BotDef[] = [
     provider: "Groq + Tavily",
     cloud: "aws",
     sessions: [
-      { session: "open", utcTime: etToUtc(10, 22), etTime: "10:22 AM" },
+      { session: "open", utcTime: etToUtc(10, 2), etTime: "10:02 AM" },
       { session: "close", utcTime: etToUtc(15, 32), etTime: "3:32 PM" },
     ],
     offsetMinutes: 2,
@@ -247,8 +247,8 @@ const SCRAPERS: ScraperDef[] = [
     displayName: "Fed Scraper",
     cloud: "aws",
     session: "scraper",
-    utcTimes: [7, 9, 11, 13, 15].map((h) => etToUtc(h, 0)),
-    etTimes: ["7:00 AM", "9:00 AM", "11:00 AM", "1:00 PM", "3:00 PM"],
+    utcTimes: [6, 8, 10, 12, 14].map((h) => etToUtc(h, 50)),
+    etTimes: ["6:50 AM", "8:50 AM", "10:50 AM", "12:50 PM", "2:50 PM"],
     color: "#facc15",
     description: "Scrapes Fed speeches, FOMC minutes & testimonies every 2h",
   },

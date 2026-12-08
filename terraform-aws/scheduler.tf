@@ -1,5 +1,5 @@
 # ── Scraper schedules ────────────────────────────────────────────────
-# Fed scraper: every 2 hours during US market hours in America/New_York (Mon-Fri)
+# Fed scraper: every 2 hours at :50 during US market hours in America/New_York (Mon-Fri)
 resource "aws_scheduler_schedule" "fed_scraper" {
   name       = "fed-scraper-schedule"
   group_name = "default"
@@ -8,7 +8,7 @@ resource "aws_scheduler_schedule" "fed_scraper" {
     mode = "OFF"
   }
 
-  schedule_expression          = "cron(0 7,9,11,13,15 ? * MON-FRI *)"
+  schedule_expression          = "cron(50 6,8,10,12,14 ? * MON-FRI *)"
   schedule_expression_timezone = "America/New_York"
 
   target {
@@ -57,8 +57,8 @@ resource "aws_lambda_permission" "flow_scraper_scheduler" {
 }
 
 # ── Bot open-session (morning) schedules ─────────────────────────────
-# Runs at 10:20+ AM ET (America/New_York), right after the 09:00 ET fed-scraper
-# and 10:00/10:15 ET flow-scraper finish so live morning quotes and options
+# Runs at 10:00+ AM ET (America/New_York), right after the 08:50 ET fed-scraper
+# and 09:45 ET flow-scraper finish so live morning quotes and options
 # flow are available year-round across both DST and standard time.
 resource "aws_scheduler_schedule" "bot_open" {
   for_each = { for k, v in var.bots : k => v if contains(v.allowed_sessions, "open") }
@@ -70,7 +70,7 @@ resource "aws_scheduler_schedule" "bot_open" {
     mode = "OFF"
   }
 
-  schedule_expression          = "cron(${20 + each.value.schedule_offset_minutes} 10 ? * MON-FRI *)"
+  schedule_expression          = "cron(${each.value.schedule_offset_minutes} 10 ? * MON-FRI *)"
   schedule_expression_timezone = "America/New_York"
 
   target {

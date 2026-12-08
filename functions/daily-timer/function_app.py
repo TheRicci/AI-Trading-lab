@@ -91,10 +91,10 @@ def is_nyse_holiday(d: datetime.date | None = None) -> bool:
 # and 14:30/20:30 UTC (EST). Firing on both hours and checking America/New_York
 # time keeps the schedule exact year-round across DST transitions.
 
-# 9:30am ET year-round (13:30 UTC in EDT, 14:30 UTC in EST)
-@app.timer_trigger(schedule="0 30 13,14 * * 1-5", arg_name="openTimer", run_on_startup=False)
+# 10:00am ET year-round (14:00 UTC in EDT, 15:00 UTC in EST)
+@app.timer_trigger(schedule="0 0 14,15 * * 1-5", arg_name="openTimer", run_on_startup=False)
 def market_open(openTimer: func.TimerRequest) -> None:
-    publish_session_event("open", expected_ny_hour=9)
+    publish_session_event("open", expected_ny_hour=10)
 
 
 # 3:30pm ET year-round (19:30 UTC in EDT, 20:30 UTC in EST — 30m before close)
