@@ -41,6 +41,24 @@ interface ScraperDef {
   description: string;
 }
 
+// ── DST-aware America/New_York -> UTC helpers ─────────────────────────────────
+
+function currentNyUtcOffset(): number {
+  const parts = new Intl.DateTimeFormat("en-US", {
+    timeZone: "America/New_York",
+    timeZoneName: "short",
+  }).formatToParts(new Date());
+  const tz = parts.find((p) => p.type === "timeZoneName")?.value;
+  return tz === "EDT" ? 4 : 5;
+}
+
+const NY_UTC_OFFSET = currentNyUtcOffset();
+
+function etToUtc(etHour: number, etMin = 0): string {
+  const h = (etHour + NY_UTC_OFFSET) % 24;
+  return `${String(h).padStart(2, "0")}:${String(etMin).padStart(2, "0")}`;
+}
+
 // ── Bot registry ─────────────────────────────────────────────────────────────
 
 const BOTS: BotDef[] = [
@@ -53,7 +71,7 @@ const BOTS: BotDef[] = [
     model: "Gemini 2.5 Flash",
     provider: "Google Gemini",
     cloud: "azure",
-    sessions: [{ session: "open", utcTime: "13:30", etTime: "9:30 AM" }],
+    sessions: [{ session: "open", utcTime: etToUtc(9, 30), etTime: "9:30 AM" }],
     color: botColorFor("open_gemini"),
   },
   {
@@ -64,7 +82,7 @@ const BOTS: BotDef[] = [
     model: "GPT-OSS 120B",
     provider: "Groq + Tavily",
     cloud: "azure",
-    sessions: [{ session: "open", utcTime: "13:30", etTime: "9:30 AM" }],
+    sessions: [{ session: "open", utcTime: etToUtc(9, 30), etTime: "9:30 AM" }],
     color: botColorFor("open_gptoss"),
   },
   {
@@ -75,7 +93,7 @@ const BOTS: BotDef[] = [
     model: "Qwen 3.8 27B",
     provider: "Groq + Tavily",
     cloud: "azure",
-    sessions: [{ session: "open", utcTime: "13:30", etTime: "9:30 AM" }],
+    sessions: [{ session: "open", utcTime: etToUtc(9, 30), etTime: "9:30 AM" }],
     color: botColorFor("open_qwen"),
   },
   {
@@ -86,7 +104,7 @@ const BOTS: BotDef[] = [
     model: "Gemini 2.5 Flash",
     provider: "Google Gemini",
     cloud: "azure",
-    sessions: [{ session: "close", utcTime: "19:30", etTime: "3:30 PM" }],
+    sessions: [{ session: "close", utcTime: etToUtc(15, 30), etTime: "3:30 PM" }],
     color: botColorFor("close_gemini"),
   },
   {
@@ -97,7 +115,7 @@ const BOTS: BotDef[] = [
     model: "GPT-OSS 120B",
     provider: "Groq + Tavily",
     cloud: "azure",
-    sessions: [{ session: "close", utcTime: "19:30", etTime: "3:30 PM" }],
+    sessions: [{ session: "close", utcTime: etToUtc(15, 30), etTime: "3:30 PM" }],
     color: botColorFor("close_gptoss"),
   },
   {
@@ -108,10 +126,10 @@ const BOTS: BotDef[] = [
     model: "Qwen 3.8 27B",
     provider: "Groq + Tavily",
     cloud: "azure",
-    sessions: [{ session: "close", utcTime: "19:30", etTime: "3:30 PM" }],
+    sessions: [{ session: "close", utcTime: etToUtc(15, 30), etTime: "3:30 PM" }],
     color: botColorFor("close_qwen"),
   },
-  // ── AWS bots (all run both open @ 15:20+ UTC & close @ 19:30+ UTC) ───────
+  // ── AWS bots (America/New_York: open @ 10:20+ AM ET & close @ 3:30+ PM ET) ─
   {
     id: "fed_gemini",
     displayName: "Fed Gemini",
@@ -121,8 +139,8 @@ const BOTS: BotDef[] = [
     provider: "Google Gemini",
     cloud: "aws",
     sessions: [
-      { session: "open", utcTime: "15:20", etTime: "11:20 AM" },
-      { session: "close", utcTime: "19:30", etTime: "3:30 PM" },
+      { session: "open", utcTime: etToUtc(10, 20), etTime: "10:20 AM" },
+      { session: "close", utcTime: etToUtc(15, 30), etTime: "3:30 PM" },
     ],
     offsetMinutes: 0,
     color: botColorFor("fed_gemini"),
@@ -136,8 +154,8 @@ const BOTS: BotDef[] = [
     provider: "Groq + Tavily",
     cloud: "aws",
     sessions: [
-      { session: "open", utcTime: "15:20", etTime: "11:20 AM" },
-      { session: "close", utcTime: "19:30", etTime: "3:30 PM" },
+      { session: "open", utcTime: etToUtc(10, 20), etTime: "10:20 AM" },
+      { session: "close", utcTime: etToUtc(15, 30), etTime: "3:30 PM" },
     ],
     offsetMinutes: 0,
     color: botColorFor("fed_gptoss"),
@@ -151,8 +169,8 @@ const BOTS: BotDef[] = [
     provider: "Google Gemini",
     cloud: "aws",
     sessions: [
-      { session: "open", utcTime: "15:26", etTime: "11:26 AM" },
-      { session: "close", utcTime: "19:36", etTime: "3:36 PM" },
+      { session: "open", utcTime: etToUtc(10, 26), etTime: "10:26 AM" },
+      { session: "close", utcTime: etToUtc(15, 36), etTime: "3:36 PM" },
     ],
     offsetMinutes: 6,
     offsetReason: "Gemini quota stagger",
@@ -167,8 +185,8 @@ const BOTS: BotDef[] = [
     provider: "Groq + Tavily",
     cloud: "aws",
     sessions: [
-      { session: "open", utcTime: "15:20", etTime: "11:20 AM" },
-      { session: "close", utcTime: "19:30", etTime: "3:30 PM" },
+      { session: "open", utcTime: etToUtc(10, 20), etTime: "10:20 AM" },
+      { session: "close", utcTime: etToUtc(15, 30), etTime: "3:30 PM" },
     ],
     offsetMinutes: 0,
     color: botColorFor("flow_qwen"),
@@ -182,8 +200,8 @@ const BOTS: BotDef[] = [
     provider: "Google Gemini",
     cloud: "aws",
     sessions: [
-      { session: "open", utcTime: "15:32", etTime: "11:32 AM" },
-      { session: "close", utcTime: "19:42", etTime: "3:42 PM" },
+      { session: "open", utcTime: etToUtc(10, 32), etTime: "10:32 AM" },
+      { session: "close", utcTime: etToUtc(15, 42), etTime: "3:42 PM" },
     ],
     offsetMinutes: 12,
     offsetReason: "Gemini quota stagger",
@@ -198,8 +216,8 @@ const BOTS: BotDef[] = [
     provider: "Groq + Tavily",
     cloud: "aws",
     sessions: [
-      { session: "open", utcTime: "15:22", etTime: "11:22 AM" },
-      { session: "close", utcTime: "19:32", etTime: "3:32 PM" },
+      { session: "open", utcTime: etToUtc(10, 22), etTime: "10:22 AM" },
+      { session: "close", utcTime: etToUtc(15, 32), etTime: "3:32 PM" },
     ],
     offsetMinutes: 2,
     offsetReason: "Groq stagger",
@@ -214,8 +232,8 @@ const BOTS: BotDef[] = [
     provider: "Groq + Tavily",
     cloud: "aws",
     sessions: [
-      { session: "open", utcTime: "15:22", etTime: "11:22 AM" },
-      { session: "close", utcTime: "19:32", etTime: "3:32 PM" },
+      { session: "open", utcTime: etToUtc(10, 22), etTime: "10:22 AM" },
+      { session: "close", utcTime: etToUtc(15, 32), etTime: "3:32 PM" },
     ],
     offsetMinutes: 2,
     offsetReason: "Groq stagger",
@@ -229,7 +247,7 @@ const SCRAPERS: ScraperDef[] = [
     displayName: "Fed Scraper",
     cloud: "aws",
     session: "scraper",
-    utcTimes: ["11:00", "13:00", "15:00", "17:00", "19:00"],
+    utcTimes: [7, 9, 11, 13, 15].map((h) => etToUtc(h, 0)),
     etTimes: ["7:00 AM", "9:00 AM", "11:00 AM", "1:00 PM", "3:00 PM"],
     color: "#facc15",
     description: "Scrapes Fed speeches, FOMC minutes & testimonies every 2h",
@@ -239,7 +257,7 @@ const SCRAPERS: ScraperDef[] = [
     displayName: "Flow Scraper",
     cloud: "aws",
     session: "scraper",
-    utcTimes: ["13:00–21:45 (15m)"],
+    utcTimes: [`${etToUtc(9, 0)}–${etToUtc(16, 45)} (15m)`],
     etTimes: ["9:00 AM–4:45 PM (15m)"],
     color: "#22d3ee",
     description: "Scans options sweeps, unusual prints & market put/call ratios every 15m",
@@ -296,9 +314,9 @@ function SessionPill({ session }: { session: Session }) {
 
 // ── Timeline bar helpers ─────────────────────────────────────────────────────
 
-/** Trading day timeline: 7:00–21:00 UTC */
+/** Trading day timeline: 7:00–22:00 UTC */
 const TIMELINE_START_UTC = 7 * 60;
-const TIMELINE_END_UTC   = 21 * 60;
+const TIMELINE_END_UTC   = 22 * 60;
 const TIMELINE_MINS      = TIMELINE_END_UTC - TIMELINE_START_UTC;
 
 function utcToMinutes(hhmm: string): number {
@@ -311,19 +329,19 @@ function timelinePct(hhmm: string, offsetMin = 0): number {
   return ((mins - TIMELINE_START_UTC) / TIMELINE_MINS) * 100;
 }
 
-/** Tick marks every hour from 7–21 UTC */
-const TICKS = Array.from({ length: 15 }, (_, i) => {
+/** Tick marks every hour from 7–22 UTC */
+const TICKS = Array.from({ length: 16 }, (_, i) => {
   const totalMins = TIMELINE_START_UTC + i * 60;
   const h = Math.floor(totalMins / 60);
-  const pct = (i / 14) * 100;
+  const pct = (i / 15) * 100;
   return { label: `${h}:00`, pct };
 });
 
 // ── Market zone highlights ───────────────────────────────────────────────────
 const MARKET_ZONES = [
-  { label: "Pre-Market", startUTC: "13:00", endUTC: "13:30", color: "rgba(56,189,248,0.04)" },
-  { label: "Market Open", startUTC: "13:30", endUTC: "19:30", color: "rgba(34,197,94,0.04)" },
-  { label: "Close Window", startUTC: "19:30", endUTC: "20:00", color: "rgba(240,164,41,0.07)" },
+  { label: "Pre-Market", startUTC: etToUtc(9, 0), endUTC: etToUtc(9, 30), color: "rgba(56,189,248,0.04)" },
+  { label: "Market Open", startUTC: etToUtc(9, 30), endUTC: etToUtc(16, 0), color: "rgba(34,197,94,0.04)" },
+  { label: "Close Window", startUTC: etToUtc(15, 30), endUTC: etToUtc(16, 0), color: "rgba(240,164,41,0.07)" },
 ];
 
 // ── Bot row in timeline ───────────────────────────────────────────────────────

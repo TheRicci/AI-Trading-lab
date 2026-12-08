@@ -37,3 +37,4 @@ scripts/backfill_price_history.py
 # Private flow scraper & strategy notes (deployed locally only)
 functions-aws/flow-scraper/
 docs/strategy-and-data-ideas.md
+scratch/

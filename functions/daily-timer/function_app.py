@@ -4,6 +4,7 @@ import os
 import json
 import uuid
 import datetime
+from zoneinfo import ZoneInfo
 import requests
 
 app = func.FunctionApp()
@@ -79,33 +80,40 @@ def _nyse_holidays(year: int) -> set:
 
 
 def is_nyse_holiday(d: datetime.date | None = None) -> bool:
-    """Return True if *d* (default: today in UTC) is a NYSE market holiday."""
+    """Return True if *d* (default: today in America/New_York) is a NYSE market holiday."""
     if d is None:
-        d = datetime.datetime.now(datetime.timezone.utc).date()
+        d = datetime.datetime.now(ZoneInfo("America/New_York")).date()
     return d.strftime("%Y-%m-%d") in _nyse_holidays(d.year)
 
 
 # NOTE ON TIMING: Azure Functions timer triggers run in UTC by default.
-# Market open (9:30am ET) / close (4:00pm ET) shift with daylight saving
-# time, so these UTC schedules will be off by an hour for roughly half the
-# year. A more robust version would check today's date and pick the right
-# UTC offset -- a good first improvement once the basic flow works.
+# Market open (9:30am ET) and 3:30pm ET shift between 13:30/19:30 UTC (EDT)
+# and 14:30/20:30 UTC (EST). Firing on both hours and checking America/New_York
+# time keeps the schedule exact year-round across DST transitions.
 
-# 13:30 UTC = 9:30am ET during daylight saving time (roughly Mar-Nov)
-@app.timer_trigger(schedule="0 30 13 * * 1-5", arg_name="openTimer", run_on_startup=False)
+# 9:30am ET year-round (13:30 UTC in EDT, 14:30 UTC in EST)
+@app.timer_trigger(schedule="0 30 13,14 * * 1-5", arg_name="openTimer", run_on_startup=False)
 def market_open(openTimer: func.TimerRequest) -> None:
-    publish_session_event("open")
+    publish_session_event("open", expected_ny_hour=9)
 
 
-# 19:30 UTC = 3:30pm ET during daylight saving time (30 minutes before market close)
-@app.timer_trigger(schedule="0 30 19 * * 1-5", arg_name="closeTimer", run_on_startup=False)
+# 3:30pm ET year-round (19:30 UTC in EDT, 20:30 UTC in EST — 30m before close)
+@app.timer_trigger(schedule="0 30 19,20 * * 1-5", arg_name="closeTimer", run_on_startup=False)
 def market_close(closeTimer: func.TimerRequest) -> None:
-    publish_session_event("close")
+    publish_session_event("close", expected_ny_hour=15)
 
 
-def publish_session_event(session: str) -> None:
-    if is_nyse_holiday():
-        today = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d")
+def publish_session_event(session: str, expected_ny_hour: int | None = None) -> None:
+    ny_now = datetime.datetime.now(ZoneInfo("America/New_York"))
+    if expected_ny_hour is not None and ny_now.hour != expected_ny_hour:
+        logging.info(
+            f"[daily-timer] NY time is {ny_now.strftime('%H:%M %Z')} "
+            f"(expected hour {expected_ny_hour}) — skipping {session} session event."
+        )
+        return
+
+    if is_nyse_holiday(ny_now.date()):
+        today = ny_now.strftime("%Y-%m-%d")
         logging.info(f"[daily-timer] {today} is a NYSE holiday — skipping {session} session event.")
         return
 
