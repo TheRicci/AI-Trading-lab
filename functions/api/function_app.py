@@ -610,7 +610,10 @@ def _sanitize_flow_doc(doc: dict) -> dict:
     clean.pop("ai_print_tags", None)
     ratios = clean.pop("cboe_market_ratios", None)
     if ratios is not None:
-        clean["market_ratios"] = ratios
+        clean["market_ratios"] = {
+            ("VIX PUT/CALL RATIO" if "VIX" in k else k.replace("CBOE ", "")): v
+            for k, v in ratios.items()
+        }
     scraped = clean.pop("cboe_scraped_at", None)
     if scraped is not None:
         clean["ratios_updated_at"] = scraped

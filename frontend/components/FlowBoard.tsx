@@ -238,7 +238,7 @@ export function FlowBoard({ initialData, dates, selectedDate }: FlowBoardProps) 
             </div>
             <div className="flex justify-between">
               <span className="text-dim">VIX</span>
-              <span className="num text-ink">{cboe["CBOE VOLATILITY INDEX (VIX) PUT/CALL RATIO"] ?? "—"}</span>
+              <span className="num text-ink">{cboe["VIX PUT/CALL RATIO"] ?? "—"}</span>
             </div>
           </div>
         </div>
