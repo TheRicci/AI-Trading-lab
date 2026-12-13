@@ -1428,10 +1428,14 @@ def _build_signal_context():
                 and (r.get("trade_usd") or r.get("largest_trade_usd") or 0) > 0
             ]
             swing_whales = [r for r in single_whales if not r.get("near_expiry")]
-            tape = swing_whales if swing_whales else single_whales
+            tape = sorted(
+                swing_whales if swing_whales else single_whales,
+                key=lambda r: r.get("trade_usd") or r.get("largest_trade_usd") or 0,
+                reverse=True,
+            )
             tape_cap = 10 if (is_conf and is_groq) else (12 if is_groq else 18)
             if tape:
-                signal_context += "Individual Single-Leg Whale Prints Tape (NY time, multi-leg spreads excluded):\n"
+                signal_context += "Top Single-Leg Whale Prints Today (largest $ trades, multi-leg spreads excluded):\n"
                 for fr in tape[:tape_cap]:
                     ts = fr.get("time_ny") or fr.get("largest_trade_time_ny") or "-"
                     usd = fr.get("trade_usd") or fr.get("largest_trade_usd") or 0
