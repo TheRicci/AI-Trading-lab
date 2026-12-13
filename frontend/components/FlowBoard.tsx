@@ -44,7 +44,6 @@ export function FlowBoard({ initialData, dates, selectedDate }: FlowBoardProps) 
   const [optFilter, setOptFilter] = useState<"all" | "call" | "put" | "ASK" | "BID">("all");
   const [dteMode, setDteMode] = useState<"swing" | "all" | "near">("swing");
   const [minPremium, setMinPremium] = useState<number>(0);
-  const [sortBy, setSortBy] = useState<"size" | "time">("size");
   const [singleLegOnly, setSingleLegOnly] = useState(true);
 
   async function handleRefresh() {
@@ -84,7 +83,7 @@ export function FlowBoard({ initialData, dates, selectedDate }: FlowBoardProps) 
 
   const filteredRows = useMemo(() => {
     const q = search.trim().toUpperCase();
-    const rows = rawFeedRows.filter((row) => {
+    return rawFeedRows.filter((row) => {
       const tk = (row.ticker ?? "").toUpperCase();
       if (q && !tk.includes(q)) return false;
       if (category !== "all" && row.category !== category) return false;
@@ -100,15 +99,7 @@ export function FlowBoard({ initialData, dates, selectedDate }: FlowBoardProps) 
       if (singleLegOnly && isMulti) return false;
       return true;
     });
-    return [...rows].sort((a, b) => {
-      const usdA = a.trade_usd ?? a.largest_trade_usd ?? 0;
-      const usdB = b.trade_usd ?? b.largest_trade_usd ?? 0;
-      const tA = a.time_ny ?? a.largest_trade_time_ny ?? "";
-      const tB = b.time_ny ?? b.largest_trade_time_ny ?? "";
-      if (sortBy === "size") return usdB - usdA || tB.localeCompare(tA);
-      return tB.localeCompare(tA) || usdB - usdA;
-    });
-  }, [rawFeedRows, search, category, optFilter, dteMode, minPremium, singleLegOnly, sortBy]);
+  }, [rawFeedRows, search, category, optFilter, dteMode, minPremium, singleLegOnly]);
 
   const filteredTickers: FlowTickerSummary[] = useMemo(() => {
     const q = search.trim().toUpperCase();
@@ -351,22 +342,6 @@ export function FlowBoard({ initialData, dates, selectedDate }: FlowBoardProps) 
           ))}
         </div>
 
-        <div className="flex rounded border border-border bg-bg p-0.5 font-mono text-[10px]">
-          {([
-            ["size", "Biggest $"],
-            ["time", "Latest NY"],
-          ] as const).map(([val, label]) => (
-            <button
-              key={val}
-              type="button"
-              onClick={() => setSortBy(val)}
-              className={`rounded px-2 py-1 ${sortBy === val ? "bg-surface-hi text-amber" : "text-dim hover:text-secondary"}`}
-            >
-              {label}
-            </button>
-          ))}
-        </div>
-
         <select
           aria-label="Minimum whale print"
           value={minPremium}
@@ -374,10 +349,10 @@ export function FlowBoard({ initialData, dates, selectedDate }: FlowBoardProps) 
           className="rounded border border-border bg-bg px-2 py-1 font-mono text-[10px] text-secondary outline-none focus:border-amber"
         >
           <option value={0}>Print $: All</option>
+          <option value={50000}>Print ≥ $50k</option>
           <option value={100000}>Print ≥ $100k</option>
           <option value={250000}>Print ≥ $250k</option>
           <option value={500000}>Print ≥ $500k</option>
-          <option value={1000000}>Print ≥ $1M</option>
         </select>
 
         <label className="ml-auto flex cursor-pointer items-center gap-1.5 font-mono text-[10px] text-secondary">
