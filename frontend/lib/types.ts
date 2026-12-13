@@ -126,6 +126,18 @@ export interface FlowSpikeItem {
   last_price?: number;
   contract?: string;
   side?: "ASK" | "BID" | "MID" | string | null;
+  print_id?: string;
+  time_ny?: string;
+  exec_type?: "SWEEP" | "BLOCK" | "MULTI-LEG" | string;
+  exch_count?: number;
+  trade_contracts?: number;
+  trade_usd?: number;
+  trade_price?: number;
+  pct_of_day_vol?: number;
+  print_oi_ratio?: number;
+  det_tag?: string;
+  ai_intent?: "DIR_BULL" | "DIR_BEAR" | "LIKELY_HEDGE" | "OVERWRITE" | string;
+  ai_note?: string;
   largest_trade_contracts?: number;
   largest_trade_usd?: number;
   largest_trade_time_ny?: string;

@@ -1323,72 +1323,70 @@ def _execute_ticker_decision(
 # ── Signal data injection ───────────────────────────────────────────
 
 def _build_signal_context():
-    """Read pre-scraped S3 signals and format for LLM prompt injection."""
+    """Read pre-scraped S3 signals and format concisely for LLM prompt injection."""
     signal_context = ""
     bot_lower = BOT_NAME.lower()
-    # qwen/qwen3.8-27b on Groq on_demand has a tighter single-request token limit (413).
-    is_qwen = "qwen" in bot_lower or "qwen" in (BOT_LLM_MODEL or "").lower()
+    is_groq = (
+        BOT_LLM_PROVIDER in ("groq", "groq_tavily")
+        or "qwen" in bot_lower
+        or "gptoss" in bot_lower
+        or "qwen" in (BOT_LLM_MODEL or "").lower()
+    )
+    is_conf = "conf" in bot_lower
 
-    if "fed" in bot_lower or "conf" in bot_lower:
+    if "fed" in bot_lower or is_conf:
         fed_data = read_signal("fed")
         if fed_data:
-            signal_context += "\n\n=== FEDERAL RESERVE SIGNAL DATA (pre-scraped) ===\n"
+            signal_context += "\n\n=== FEDERAL RESERVE SIGNAL DATA (Forward Policy & Speeches) ===\n"
             signal_context += f"Date: {fed_data.get('date', 'unknown')}\n"
-            if fed_data.get("speeches"):
-                signal_context += "Recent speeches:\n"
-                for s in fed_data["speeches"][:(6 if is_qwen else 10)]:
-                    signal_context += f"  - {s.get('speaker', '?')}: {s.get('title', '?')} ({s.get('date', '?')})\n"
             if fed_data.get("tavily_summaries"):
+                signal_context += "1) Market Pricing Baseline & Balance Sheet (QE/QT):\n"
                 for ts in fed_data["tavily_summaries"][:3]:
-                    summary = (ts.get("summary") or "")[:(250 if is_qwen else 500)]
+                    summary = (ts.get("summary") or "")[:(260 if is_groq else 450)]
                     if summary:
-                        signal_context += f"Research ({ts.get('query', '')}): {summary}\n"
-                    if not is_qwen:
-                        for sn in (ts.get("snippets") or [])[:3]:
-                            signal_context += f"  * {sn}\n"
+                        lbl = ts.get("tag") or ts.get("query", "")
+                        signal_context += f"  - [{lbl}] {summary}\n"
+                    if not is_groq:
+                        for sn in (ts.get("snippets") or [])[:2]:
+                            signal_context += f"    * {sn}\n"
+            if fed_data.get("speeches"):
+                signal_context += "2) Recent Official Fed Speeches:\n"
+                for s in fed_data["speeches"][:(5 if is_groq else 8)]:
+                    ex = (s.get("excerpt") or "").strip()
+                    ex_str = f" | Excerpt: {ex[:(280 if is_groq else 550)]}" if ex else ""
+                    signal_context += f"  - {s.get('speaker', '?')}: {s.get('title', '?')} ({s.get('date', '?')}){ex_str}\n"
             if fed_data.get("fomc_headlines"):
-                signal_context += "FOMC headlines: " + "; ".join(fed_data["fomc_headlines"][:(3 if is_qwen else 5)]) + "\n"
+                signal_context += "3) FOMC releases: " + "; ".join(fed_data["fomc_headlines"][:(2 if is_groq else 4)]) + "\n"
             if fed_data.get("financialjuice_headlines"):
-                signal_context += "FinancialJuice:\n"
-                for fj in fed_data["financialjuice_headlines"][:(6 if is_qwen else 15)]:
+                signal_context += "4) Live Member Remarks:\n"
+                for fj in fed_data["financialjuice_headlines"][:(12 if is_groq else 18)]:
                     signal_context += f"  - {fj}\n"
             if fed_data.get("members_mentioned"):
                 signal_context += "Members active: " + ", ".join(fed_data["members_mentioned"]) + "\n"
 
-    if "flow" in bot_lower or "conf" in bot_lower:
+    if "flow" in bot_lower or is_conf:
         flow_data = read_signal("flow")
         if flow_data:
-            signal_context += "\n\n=== OPTIONS FLOW SIGNAL DATA (pre-scraped) ===\n"
+            signal_context += "\n\n=== OPTIONS FLOW SIGNAL DATA (Single-Leg Whales + Structure) ===\n"
             as_of = flow_data.get("data_as_of_ny") or flow_data.get("scraped_at") or "unknown"
             signal_context += f"Date: {flow_data.get('session_date') or flow_data.get('date', 'unknown')} | As Of: {as_of}\n"
-            signal_context += f"Aggregate Put/Call Ratio: {flow_data.get('aggregate_put_call_ratio', 'N/A')}\n"
             cboe_ratios = flow_data.get("cboe_market_ratios") or {}
             if cboe_ratios:
-                parts = [f"{k}={v}" for k, v in cboe_ratios.items() if any(w in k for w in ("TOTAL", "EQUITY", "INDEX", "ETP", "VIX", "SPX"))]
+                parts = [f"{k}={v}" for k, v in cboe_ratios.items() if any(w in k for w in ("TOTAL", "EQUITY", "INDEX", "VIX", "SPX"))]
                 if parts:
-                    signal_context += "CBOE Market Ratios: " + ", ".join(parts) + "\n"
-            sentiment = flow_data.get("market_sentiment", {})
-            if sentiment:
-                signal_context += f"Market Direction: {sentiment.get('overall_direction', 'unknown')}\n"
-                signal_context += (
-                    f"Total Call Vol: {sentiment.get('total_call_volume', 0):,} "
-                    f"(${sentiment.get('total_call_premium_usd', 0):,}) | "
-                    f"Total Put Vol: {sentiment.get('total_put_volume', 0):,} "
-                    f"(${sentiment.get('total_put_premium_usd', 0):,})\n"
-                )
+                    signal_context += "Market Put/Call Ratios: " + ", ".join(parts) + "\n"
             for label, key in (
-                ("Single-Stock Directional Flow", "single_stock_sentiment"),
+                ("Single-Stock Flow (directional gauge)", "single_stock_sentiment"),
                 ("Index/Macro ETF Flow (includes hedging)", "index_etf_sentiment"),
             ):
                 grp = flow_data.get(key)
                 if grp and grp.get("put_call_ratio") is not None:
                     signal_context += (
                         f"{label}: P/C={grp['put_call_ratio']} ({grp.get('overall_direction', 'unknown')}) | "
-                        f"Calls={grp.get('total_call_volume', 0):,} (${grp.get('total_call_premium_usd', 0):,}), "
-                        f"Puts={grp.get('total_put_volume', 0):,} (${grp.get('total_put_premium_usd', 0):,})\n"
+                        f"Calls=${grp.get('total_call_premium_usd', 0):,} vs Puts=${grp.get('total_put_premium_usd', 0):,}\n"
                     )
 
-            def _fmt_ticker_flow(items, spike_cap):
+            def _fmt_ticker_struct(items):
                 out = ""
                 for tf in items:
                     extras = []
@@ -1398,68 +1396,62 @@ def _build_signal_context():
                         chg = tf.get("iv30_change_pct")
                         extras.append(f"IV30={tf['iv30']}%" + (f" ({chg:+.1f}%)" if chg is not None else ""))
                     if tf.get("net_gex_millions") is not None:
-                        extras.append(f"NetGEX=${tf['net_gex_millions']:+.1f}M")
+                        extras.append(f"GEX=${tf['net_gex_millions']:+.1f}M")
                     if tf.get("call_wall") or tf.get("put_wall"):
                         extras.append(f"Walls(P={tf.get('put_wall')}/C={tf.get('call_wall')})")
-                    if tf.get("finra_short_pct") is not None:
-                        extras.append(f"FINRA_Short={tf['finra_short_pct']}%")
-                    extra_str = (" | " + ", ".join(extras)) if extras else ""
-                    out += (
-                        f"  - {tf.get('ticker', '?')}: Calls={tf.get('total_call_volume', 0):,} (${tf.get('call_premium_usd', 0):,}), "
-                        f"Puts={tf.get('total_put_volume', 0):,} (${tf.get('put_premium_usd', 0):,}), "
-                        f"P/C={tf.get('ticker_pc_ratio', 0):.2f}{extra_str}\n"
-                    )
-                    for vs in tf.get("volume_spikes", [])[:spike_cap]:
-                        dte_str = f" ({vs['dte']}d)" if vs.get("dte") is not None else ""
-                        side_str = f" [{vs['side']}]" if vs.get("side") else ""
-                        near_str = " [NEAR<=2d]" if vs.get("near_expiry") else ""
-                        spread_str = f" [{vs['multi_leg']}]" if vs.get("multi_leg") else ""
-                        tv = vs.get("time_value_usd")
-                        val_str = f" time_val=${tv:,}" if tv else (f" (~${vs['notional_usd']:,})" if vs.get("notional_usd") else "")
-                        big_usd = vs.get("largest_trade_usd") or 0
-                        big_str = (
-                            f" | biggest=${big_usd:,} ({vs.get('largest_trade_contracts', 0):,} cts @ {vs.get('largest_trade_time_ny', '-')} NY)"
-                            if big_usd > 0 else ""
-                        )
-                        out += (
-                            f"    SPIKE: {vs.get('type', '?')} ${vs.get('strike', '?')} "
-                            f"exp={vs.get('expiry', '?')}{dte_str}{side_str}{near_str}{spread_str} "
-                            f"vol={vs.get('volume', 0):,} vs OI={vs.get('open_interest', 0):,} "
-                            f"({vs.get('vol_oi_ratio', 0):.1f}x){val_str}{big_str}\n"
-                        )
+                    short_v = tf.get("finra_short_pct")
+                    if short_v is not None:
+                        extras.append(f"ShortVol={short_v}%")
+                    extra_str = (" " + " ".join(extras)) if extras else ""
+                    out += f"  {tf.get('ticker', '?')} ({tf.get('category', '?')}) P/C={tf.get('ticker_pc_ratio', 0):.2f}{extra_str}\n"
                 return out
 
             all_tf = flow_data.get("ticker_flow") or []
             if all_tf:
-                spike_cap = 1 if is_qwen else 2
                 stock_tf = [t for t in all_tf if t.get("category") == "single_stock"]
                 etf_tf = [t for t in all_tf if t.get("category") == "index_etf"]
+                s_cap = 6 if (is_groq or is_conf) else 10
+                e_cap = 4 if (is_groq or is_conf) else 6
                 if stock_tf or etf_tf:
-                    if stock_tf:
-                        signal_context += "Single-Stock Flow (directional):\n"
-                        signal_context += _fmt_ticker_flow(stock_tf[:(6 if is_qwen else 10)], spike_cap)
-                    if etf_tf:
-                        signal_context += "Index / Macro ETF Flow:\n"
-                        signal_context += _fmt_ticker_flow(etf_tf[:(4 if is_qwen else 10)], spike_cap)
+                    signal_context += "Top Ticker Structure:\n"
+                    signal_context += _fmt_ticker_struct(stock_tf[:s_cap] + etf_tf[:e_cap])
                 else:
-                    signal_context += "Notable ticker flow (sorted by unusual dollar premium):\n"
-                    signal_context += _fmt_ticker_flow(all_tf[:(10 if is_qwen else 20)], spike_cap)
+                    signal_context += "Top Ticker Structure:\n"
+                    signal_context += _fmt_ticker_struct(all_tf[:(10 if is_groq else 16)])
 
-            feed_rows = [r for r in (flow_data.get("flow_feed") or []) if not r.get("near_expiry") and r.get("largest_trade_usd", 0) > 0]
-            if feed_rows:
-                signal_context += "Latest Unusual Prints Tape (chronological NY time, >2 DTE):\n"
-                for fr in feed_rows[:(5 if is_qwen else 12)]:
+            # Single-leg whale prints take priority (exclude exchange-confirmed MULTI-LEG spreads from main tape)
+            raw_feed = flow_data.get("flow_feed") or []
+            single_whales = [
+                r for r in raw_feed
+                if r.get("exec_type") != "MULTI-LEG"
+                and r.get("multi_leg") != "MULTI-LEG"
+                and (r.get("trade_usd") or r.get("largest_trade_usd") or 0) > 0
+            ]
+            swing_whales = [r for r in single_whales if not r.get("near_expiry")]
+            tape = swing_whales if swing_whales else single_whales
+            tape_cap = 10 if (is_conf and is_groq) else (12 if is_groq else 18)
+            if tape:
+                signal_context += "Individual Single-Leg Whale Prints Tape (NY time, multi-leg spreads excluded):\n"
+                for fr in tape[:tape_cap]:
+                    ts = fr.get("time_ny") or fr.get("largest_trade_time_ny") or "-"
+                    usd = fr.get("trade_usd") or fr.get("largest_trade_usd") or 0
+                    cts = fr.get("trade_contracts") or fr.get("largest_trade_contracts") or 0
+                    px = fr.get("trade_price") or fr.get("largest_trade_price") or 0
+                    exec_t = fr.get("exec_type") or "BLOCK"
                     side_s = f" [{fr['side']}]" if fr.get("side") else ""
-                    sp_s = f" [{fr['multi_leg']}]" if fr.get("multi_leg") else ""
+                    tag_s = f" [{fr['det_tag']}]" if fr.get("det_tag") else ""
+                    itm_s = f", ITM={fr['itm_pct']}%" if fr.get("itm_pct") is not None else ""
+                    dvol_s = f", dayVol%={fr['pct_of_day_vol']}%" if fr.get("pct_of_day_vol") is not None else ""
+                    poi_s = f", print/OI={fr['print_oi_ratio']}x" if fr.get("print_oi_ratio") is not None else ""
                     signal_context += (
-                        f"  * {fr.get('largest_trade_time_ny', '-')} NY | {fr.get('ticker', '?')} {fr.get('type', '?').upper()} "
-                        f"${fr.get('strike', '?')} exp={fr.get('expiry', '?')} ({fr.get('dte', '?')}d){side_s}{sp_s} | "
-                        f"biggest=${fr.get('largest_trade_usd', 0):,} ({fr.get('largest_trade_contracts', 0):,} cts), "
-                        f"time_val=${fr.get('time_value_usd', 0):,}, vol/OI={fr.get('vol_oi_ratio', 0)}x\n"
+                        f"  * {ts} | {fr.get('ticker', '?')} {fr.get('type', '?').upper()} "
+                        f"${fr.get('strike', '?')} exp={fr.get('expiry', '?')} ({fr.get('dte', '?')}d{itm_s}) "
+                        f"[{exec_t}]{side_s}{tag_s} | trade=${usd:,} ({cts:,} cts @ ${px}), "
+                        f"vol/OI={fr.get('vol_oi_ratio', 0)}x{poi_s}{dvol_s}\n"
                     )
             if flow_data.get("tavily_flow_intel"):
-                for ti in flow_data["tavily_flow_intel"][:3]:
-                    signal_context += f"Flow Intel: {ti.get('summary', '')[:300]}\n"
+                for ti in flow_data["tavily_flow_intel"][:2]:
+                    signal_context += f"Flow Intel: {ti.get('summary', '')[:250]}\n"
 
     return signal_context
 

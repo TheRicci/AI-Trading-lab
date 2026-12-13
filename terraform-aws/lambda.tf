@@ -82,6 +82,7 @@ resource "aws_lambda_function" "flow_scraper" {
       APCA_API_SECRET_KEY     = var.alpaca_api_secret_key
       COSMOS_ENDPOINT         = var.cosmos_endpoint
       COSMOS_KEY              = var.cosmos_key
+      GROQ_API_KEY            = var.groq_api_key
     }
   }
 }

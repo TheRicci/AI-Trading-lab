@@ -607,6 +607,7 @@ def _check_flow_auth(req: func.HttpRequest) -> func.HttpResponse | None:
 def _sanitize_flow_doc(doc: dict) -> dict:
     """Strip internal data-provider names before returning /api/flow to clients."""
     clean = dict(doc)
+    clean.pop("ai_print_tags", None)
     ratios = clean.pop("cboe_market_ratios", None)
     if ratios is not None:
         clean["market_ratios"] = ratios

@@ -10,7 +10,8 @@ import logging
 import re
 import time
 import xml.etree.ElementTree as ET
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
+from email.utils import parsedate_to_datetime
 
 import boto3
 import requests
@@ -113,19 +114,61 @@ def _parse_rss_items(url):
     return out
 
 
+def _parse_pub_dt(date_str):
+    try:
+        dt = parsedate_to_datetime(date_str or "")
+        return dt.astimezone(timezone.utc) if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
+    except Exception:
+        return None
+
+
+def _fetch_speech_excerpt(url):
+    """Extract clean <p> speech paragraphs from federalreserve.gov."""
+    if not url or not url.startswith("https://www.federalreserve.gov"):
+        return ""
+    try:
+        r = requests.get(url, headers={"User-Agent": USER_AGENT}, timeout=12)
+        if not r.ok:
+            return ""
+        m = re.search(r'<div id="article"[^>]*>(.*?)<div[^>]+id="lastUpdate"', r.text, re.S)
+        body = m.group(1) if m else r.text
+        paras = re.findall(r"<p[^>]*>(.*?)</p>", body, re.S | re.I)
+        cleaned = []
+        for p in paras:
+            txt = re.sub(r"<[^>]+>", " ", p)
+            txt = re.sub(r"&nbsp;|&#160;", " ", txt)
+            txt = re.sub(r"\s+", " ", txt).strip()
+            # Skip date/location/share/footnote boilerplate lines
+            if len(txt) < 60 or txt.startswith("Share") or "Return to text" in txt:
+                continue
+            cleaned.append(txt)
+            if sum(len(x) for x in cleaned) >= 750:
+                break
+        return " ".join(cleaned)[:800]
+    except Exception as e:
+        logger.debug(f"Speech excerpt fetch failed for {url}: {e}")
+        return ""
+
+
 def scrape_fed_rss():
-    """Pull recent speeches and FOMC press releases from official Fed RSS feeds."""
+    """Pull recent speeches (with body excerpts) and FOMC releases from official Fed RSS."""
     speeches = []
+    now = datetime.now(timezone.utc)
     try:
         for title, pub_date, link, desc in _parse_rss_items(
             "https://www.federalreserve.gov/feeds/speeches.xml"
         )[:15]:
+            dt = _parse_pub_dt(pub_date)
+            if dt and (now - dt) > timedelta(days=14):
+                continue
             speaker = _identify_speaker(f"{title} {desc}")
+            excerpt = _fetch_speech_excerpt(link) if (dt and (now - dt) <= timedelta(days=5) and len(speeches) < 3) else ""
             speeches.append({
                 "speaker": speaker or "Unknown",
                 "title": title,
                 "date": pub_date,
                 "url": link,
+                "excerpt": excerpt,
                 "source": "federalreserve.gov/feeds/speeches.xml",
             })
     except Exception as e:
@@ -135,6 +178,9 @@ def scrape_fed_rss():
         for title, pub_date, link, _ in _parse_rss_items(
             "https://www.federalreserve.gov/feeds/press_monetary.xml"
         )[:10]:
+            dt = _parse_pub_dt(pub_date)
+            if dt and (now - dt) > timedelta(days=21):
+                continue
             speeches.append({
                 "speaker": "FOMC",
                 "title": title,
@@ -188,10 +234,10 @@ def scrape_financialjuice_rss():
 
 # ── Tavily searches (news-filtered, 1 credit each) ───────────────────
 
-def _tavily_search(query):
+def _tavily_search(query, tag="research", days=3):
     """Run a single fresh-news Tavily search and return structured results."""
     if not TAVILY_KEY:
-        return {"query": query, "summary": "TAVILY_KEY not configured", "snippets": []}
+        return {"tag": tag, "query": query, "summary": "TAVILY_KEY not configured", "snippets": []}
     try:
         r = requests.post(
             "https://api.tavily.com/search",
@@ -200,7 +246,7 @@ def _tavily_search(query):
                 "query": query,
                 "search_depth": "basic",
                 "topic": "news",
-                "days": 5,
+                "days": days,
                 "exclude_domains": TAVILY_EXCLUDE_DOMAINS,
                 "include_answer": True,
                 "max_results": 3,
@@ -208,31 +254,33 @@ def _tavily_search(query):
             timeout=15,
         )
         if not r.ok:
-            return {"query": query, "summary": f"HTTP {r.status_code}", "snippets": []}
+            return {"tag": tag, "query": query, "summary": f"HTTP {r.status_code}", "snippets": []}
         data = r.json()
         snippets = []
         for res in data.get("results", [])[:3]:
             pub = res.get("published_date") or "undated"
             snippets.append(f"[{pub}] {res.get('title', '')}: {(res.get('content') or '')[:200]}")
         return {
+            "tag": tag,
             "query": query,
-            "summary": (data.get("answer") or "")[:500],
+            "summary": (data.get("answer") or "")[:450],
             "snippets": snippets,
         }
     except Exception as e:
-        return {"query": query, "summary": f"Error: {e}", "snippets": []}
+        return {"tag": tag, "query": query, "summary": f"Error: {e}", "snippets": []}
 
 
 def run_tavily_searches():
     now = datetime.now(timezone.utc)
     month_year = now.strftime("%B %Y")
     queries = [
-        "Federal Reserve Kevin Warsh FOMC interest rates monetary policy",
-        f"Federal Reserve speech hawkish dovish inflation {month_year}",
+        ("market_pricing", f"Federal funds futures FOMC rate hike cut probability priced in {month_year}"),
+        ("balance_sheet_qe_qt", f"Federal Reserve balance sheet QT quantitative tightening QE Treasury bills reserves {month_year}"),
+        ("forward_guidance", f"Federal Reserve FOMC speeches monetary policy forward guidance {month_year}"),
     ]
     results = []
-    for q in queries:
-        results.append(_tavily_search(q))
+    for tag, q in queries:
+        results.append(_tavily_search(q, tag=tag, days=3))
         time.sleep(0.3)
     return results
 

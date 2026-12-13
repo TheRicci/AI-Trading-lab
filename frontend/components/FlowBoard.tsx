@@ -44,7 +44,7 @@ export function FlowBoard({ initialData, dates, selectedDate }: FlowBoardProps) 
   const [optFilter, setOptFilter] = useState<"all" | "call" | "put" | "ASK" | "BID">("all");
   const [dteMode, setDteMode] = useState<"swing" | "all" | "near">("swing");
   const [minPremium, setMinPremium] = useState<number>(0);
-  const [hideSpreads, setHideSpreads] = useState(false);
+  const [singleLegOnly, setSingleLegOnly] = useState(true);
 
   async function handleRefresh() {
     setRefreshing(true);
@@ -93,12 +93,13 @@ export function FlowBoard({ initialData, dates, selectedDate }: FlowBoardProps) 
       if (optFilter === "BID" && row.side !== "BID") return false;
       if (dteMode === "swing" && row.near_expiry) return false;
       if (dteMode === "near" && !row.near_expiry) return false;
-      const tv = row.time_value_usd ?? row.notional_usd ?? 0;
-      if (minPremium > 0 && tv < minPremium) return false;
-      if (hideSpreads && row.multi_leg === "SPREAD?") return false;
+      const tradeUsd = row.trade_usd ?? row.largest_trade_usd ?? row.time_value_usd ?? row.notional_usd ?? 0;
+      if (minPremium > 0 && tradeUsd < minPremium) return false;
+      const isMulti = row.exec_type === "MULTI-LEG" || row.multi_leg === "MULTI-LEG" || row.multi_leg === "SPREAD?";
+      if (singleLegOnly && isMulti) return false;
       return true;
     });
-  }, [rawFeedRows, search, category, optFilter, dteMode, minPremium, hideSpreads]);
+  }, [rawFeedRows, search, category, optFilter, dteMode, minPremium, singleLegOnly]);
 
   const filteredTickers: FlowTickerSummary[] = useMemo(() => {
     const q = search.trim().toUpperCase();
@@ -342,34 +343,35 @@ export function FlowBoard({ initialData, dates, selectedDate }: FlowBoardProps) 
         </div>
 
         <select
-          aria-label="Minimum time value"
+          aria-label="Minimum whale print"
           value={minPremium}
           onChange={(e) => setMinPremium(Number(e.target.value))}
           className="rounded border border-border bg-bg px-2 py-1 font-mono text-[10px] text-secondary outline-none focus:border-amber"
         >
-          <option value={0}>Time Val: All</option>
-          <option value={250000}>Time Val ≥ $250k</option>
-          <option value={1000000}>Time Val ≥ $1M</option>
-          <option value={5000000}>Time Val ≥ $5M</option>
+          <option value={0}>Print $: All</option>
+          <option value={50000}>Print ≥ $50k</option>
+          <option value={100000}>Print ≥ $100k</option>
+          <option value={250000}>Print ≥ $250k</option>
+          <option value={500000}>Print ≥ $500k</option>
         </select>
 
         <label className="ml-auto flex cursor-pointer items-center gap-1.5 font-mono text-[10px] text-secondary">
           <input
             type="checkbox"
-            checked={hideSpreads}
-            onChange={(e) => setHideSpreads(e.target.checked)}
+            checked={singleLegOnly}
+            onChange={(e) => setSingleLegOnly(e.target.checked)}
             className="accent-amber"
           />
-          Hide SPREAD?
+          Single-Leg Only
         </label>
       </div>
 
-      {/* ── Main Chronological Flow Tape ──────────────────────────────────── */}
+      {/* ── Main Chronological Whale Prints Tape ──────────────────────────── */}
       <div className="card overflow-hidden">
         <div className="flex items-center justify-between border-b border-border px-4 py-2.5">
-          <span className="overline">Unusual Prints Tape ({filteredRows.length} shown)</span>
+          <span className="overline">Whale Prints Tape ({filteredRows.length} shown)</span>
           <span className="font-mono text-[10px] text-dim">
-            15m+ delayed · Ranked by latest NY print / time value
+            15m+ delayed · Individual whale sweeps &amp; blocks (NY time)
           </span>
         </div>
         <div className="overflow-x-auto">
@@ -382,35 +384,36 @@ export function FlowBoard({ initialData, dates, selectedDate }: FlowBoardProps) 
                 <th className="px-3 py-2 text-right">Strike</th>
                 <th className="px-3 py-2">Expiry (DTE)</th>
                 <th className="px-3 py-2 text-right">Spot / ITM%</th>
+                <th className="px-3 py-2">Exec</th>
                 <th className="px-3 py-2">Lean</th>
-                <th className="px-3 py-2 text-right">Biggest Print</th>
-                <th className="px-3 py-2 text-right">Time Val $</th>
-                <th className="px-3 py-2 text-right">Vol / OI</th>
+                <th className="px-3 py-2 text-right">Trade $ (Qty)</th>
+                <th className="px-3 py-2 text-right">Day Vol / OI</th>
                 <th className="px-3 py-2 text-right">IV30 / GEX</th>
-                <th className="px-3 py-2">Flags</th>
+                <th className="px-3 py-2">Intent / Flags</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-border/60">
               {filteredRows.length === 0 ? (
                 <tr>
                   <td colSpan={12} className="px-4 py-8 text-center text-dim">
-                    No contracts match your active filters.
+                    No whale prints match your active filters.
                   </td>
                 </tr>
               ) : (
                 filteredRows.map((row, i) => {
                   const isCall = row.type?.toLowerCase() === "call";
-                  const timeVal = row.time_value_usd ?? row.notional_usd ?? 0;
-                  const bigUsd = row.largest_trade_usd ?? 0;
+                  const timeNy = row.time_ny ?? row.largest_trade_time_ny;
+                  const tradeUsd = row.trade_usd ?? row.largest_trade_usd ?? 0;
+                  const tradeCts = row.trade_contracts ?? row.largest_trade_contracts ?? 0;
+                  const tradePx = row.trade_price ?? row.largest_trade_price;
+                  const execType = row.exec_type ?? (row.multi_leg ? "MULTI-LEG" : "BLOCK");
                   return (
                     <tr
-                      key={`${row.contract ?? row.ticker}-${row.largest_trade_time_ny ?? i}`}
+                      key={`${row.print_id ?? row.contract ?? row.ticker}-${timeNy ?? i}`}
                       className="transition-colors hover:bg-surface-hi/50"
                     >
                       <td className="num whitespace-nowrap px-3 py-2 text-dim">
-                        {row.largest_trade_time_ny && row.largest_trade_time_ny !== "-"
-                          ? row.largest_trade_time_ny
-                          : "—"}
+                        {timeNy && timeNy !== "-" ? timeNy : "—"}
                       </td>
                       <td className="px-3 py-2 font-semibold text-ink">
                         <button
@@ -441,6 +444,19 @@ export function FlowBoard({ initialData, dates, selectedDate }: FlowBoardProps) 
                           <span className="ml-1 text-[10px] text-dim">({row.itm_pct}%)</span>
                         ) : null}
                       </td>
+                      <td className="whitespace-nowrap px-3 py-2">
+                        <span
+                          className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${
+                            execType === "SWEEP"
+                              ? "border border-amber/40 bg-amber-dim text-amber"
+                              : execType === "MULTI-LEG"
+                              ? "bg-surface-hi text-dim"
+                              : "bg-surface-hi text-secondary"
+                          }`}
+                        >
+                          {execType}
+                        </span>
+                      </td>
                       <td className="px-3 py-2">
                         {row.side ? (
                           <span
@@ -459,23 +475,26 @@ export function FlowBoard({ initialData, dates, selectedDate }: FlowBoardProps) 
                         )}
                       </td>
                       <td className="num whitespace-nowrap px-3 py-2 text-right text-ink">
-                        {bigUsd > 0 ? (
+                        {tradeUsd > 0 ? (
                           <>
-                            <span className="font-semibold text-amber">{fmtUsd(bigUsd)}</span>
+                            <span className="font-semibold text-amber">{fmtUsd(tradeUsd)}</span>
                             <span className="ml-1 text-[10px] text-dim">
-                              ({(row.largest_trade_contracts ?? 0).toLocaleString()})
+                              ({tradeCts.toLocaleString()}
+                              {tradePx != null ? ` @ $${tradePx}` : ""})
                             </span>
                           </>
                         ) : (
                           <span className="text-dim">—</span>
                         )}
                       </td>
-                      <td className="num whitespace-nowrap px-3 py-2 text-right font-semibold text-ink">
-                        {fmtUsd(timeVal)}
-                      </td>
                       <td className="num whitespace-nowrap px-3 py-2 text-right text-secondary">
                         {row.volume.toLocaleString()} / {row.open_interest.toLocaleString()}{" "}
                         <span className="text-amber">({row.vol_oi_ratio}x)</span>
+                        {row.pct_of_day_vol != null ? (
+                          <span className="ml-1 text-[10px] text-dim">
+                            [{row.pct_of_day_vol}%]
+                          </span>
+                        ) : null}
                       </td>
                       <td className="num whitespace-nowrap px-3 py-2 text-right text-dim">
                         {row.iv30 != null ? `${row.iv30}%` : "—"}
@@ -486,10 +505,24 @@ export function FlowBoard({ initialData, dates, selectedDate }: FlowBoardProps) 
                         ) : null}
                       </td>
                       <td className="whitespace-nowrap px-3 py-2">
-                        <div className="flex gap-1">
-                          {row.multi_leg === "SPREAD?" && (
+                        <div className="flex flex-wrap gap-1">
+                          {row.ai_intent && (
+                            <span
+                              title={row.ai_note ?? ""}
+                              className={`rounded px-1.5 py-0.5 text-[9px] font-semibold ${
+                                row.ai_intent === "DIR_BULL"
+                                  ? "bg-up-dim text-up"
+                                  : row.ai_intent === "DIR_BEAR"
+                                  ? "bg-down-dim text-down"
+                                  : "border border-border-hi bg-surface-hi text-secondary"
+                              }`}
+                            >
+                              {row.ai_intent.replace(/_/g, " ")}
+                            </span>
+                          )}
+                          {(row.multi_leg === "MULTI-LEG" || row.multi_leg === "SPREAD?") && (
                             <span className="rounded border border-amber/40 bg-amber-dim px-1.5 py-0.5 text-[9px] text-amber">
-                              SPREAD?
+                              {row.multi_leg}
                             </span>
                           )}
                           {row.near_expiry && (
