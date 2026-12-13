@@ -32,6 +32,7 @@ BOT_STRATEGY_PROMPT = os.environ.get("BOT_STRATEGY_PROMPT", "You are a trading b
 BOT_STARTING_CASH = float(os.environ.get("BOT_STARTING_CASH", "100000"))
 BOT_LLM_PROVIDER = os.environ.get("BOT_LLM_PROVIDER", "gemini")
 BOT_LLM_MODEL = os.environ.get("BOT_LLM_MODEL", "gemini-3.8-flash")
+_LAST_USED_MODEL = BOT_LLM_MODEL
 
 FINNHUB_API_KEY = os.environ.get("FINNHUB_API_KEY")
 GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY")
@@ -310,18 +311,17 @@ def search_tavily(query):
 
 
 def call_gemini(prompt):
+    global _LAST_USED_MODEL
     key = (GEMINI_API_KEY or "").strip().strip('"').strip("'")
     primary_model = (BOT_LLM_MODEL or "gemini-3.8-flash").strip().strip('"').strip("'")
 
-    # Fallback chain: all confirmed available for this API key (checked 2026-11-30).
+    # Same-tier fallback chain (full flash models only — excludes tiny flash-lite
+    # models to preserve decision/JSON consistency across sessions).
     # Each model gets up to 4 attempts with 10s->20s->40s backoff on 503/429.
     _GEMINI_FALLBACKS = [
-        "gemini-3.8-flash",       # primary — highest capability on free tier
-        "gemini-3.7-flash",       # next flash generation
-        "gemini-3.6-flash",       # alternative flash generation
-        "gemini-3.5-flash",       # lighter, different quota bucket
-        "gemini-3.5-flash-lite",  # lighter flash-lite tier
-        "gemini-3.1-flash-lite",  # lightest, highest availability
+        "gemini-3.8-flash",
+        "gemini-3.6-flash",
+        "gemini-3.5-flash",
     ]
     candidate_models = [primary_model]
     for alt in _GEMINI_FALLBACKS:
@@ -381,6 +381,7 @@ def call_gemini(prompt):
 
                 texts = [pt.get("text", "") for pt in parts if "text" in pt]
                 if texts:
+                    _LAST_USED_MODEL = model
                     return "\n".join(t.strip() for t in texts if t.strip())
 
             if response.ok:
@@ -398,6 +399,7 @@ def call_gemini(prompt):
                         parts = (candidates[0].get("content") or {}).get("parts") or []
                         texts = [p.get("text", "") for p in parts if "text" in p]
                         if texts:
+                            _LAST_USED_MODEL = model
                             return "\n".join(t.strip() for t in texts if t.strip())
         except Exception as e:
             if model_idx < len(candidate_models) - 1:
@@ -599,6 +601,8 @@ def call_groq_with_tavily(prompt, max_turns=2):
 
 
 def call_llm(prompt):
+    global _LAST_USED_MODEL
+    _LAST_USED_MODEL = BOT_LLM_MODEL
     if BOT_LLM_PROVIDER == "gemini":
         return call_gemini(prompt)
     elif BOT_LLM_PROVIDER == "groq":
@@ -899,12 +903,17 @@ def build_portfolio_snapshot(portfolio):
         total_value += position_equity
         total_margin_used += margin_used
 
-        positions.append({
+        pos_entry = {
             "ticker": ticker, "side": "long" if shares > 0 else "short",
             "shares": shares, "markPrice": round(price, 4),
             "entryPrice": round(entry_price, 4), "marginUsed": round(margin_used, 2),
             "unrealizedPnl": round(unreal_pnl, 2), "positionEquity": round(position_equity, 2),
-        })
+        }
+        if pos_meta.get("openedAt"):
+            pos_entry["openedAt"] = pos_meta["openedAt"]
+        if pos_meta.get("entryReasoning"):
+            pos_entry["entryReasoning"] = pos_meta["entryReasoning"]
+        positions.append(pos_entry)
 
     snapshot = {
         "freeCash": round(free_cash, 2), "marginUsed": round(total_margin_used, 2),
@@ -1000,6 +1009,7 @@ def _build_trade_record(
         "botName": bot_name,
         "llmProvider": llm_provider,
         "llmModel": llm_model,
+        "usedModel": _LAST_USED_MODEL or llm_model,
         "ticker": ticker,
         "assetType": asset_type or None,
         "action": action,
@@ -1147,6 +1157,8 @@ def _execute_ticker_decision(
                 "notional": round(new_notional, 2),
                 "marginUsed": round(new_margin, 2),
                 "assetType": asset_type or existing_pos.get("assetType") or None,
+                "openedAt": existing_pos.get("openedAt") or datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "entryReasoning": (reasoning or existing_pos.get("entryReasoning") or "")[:240],
             }
             records.append(_build_trade_record(
                 bot_name=BOT_NAME,
@@ -1189,6 +1201,8 @@ def _execute_ticker_decision(
             "notional": round(max(0.0, ex_notional - closed_notional), 2),
             "marginUsed": round(max(0.0, ex_margin - closed_margin), 2),
             "assetType": asset_type or existing_pos.get("assetType") or None,
+            "openedAt": existing_pos.get("openedAt"),
+            "entryReasoning": existing_pos.get("entryReasoning"),
         }
         records.append(_build_trade_record(
             bot_name=BOT_NAME,
@@ -1282,6 +1296,8 @@ def _execute_ticker_decision(
                 "notional": round(new_notional, 2),
                 "marginUsed": round(new_margin, 2),
                 "assetType": asset_type or None,
+                "openedAt": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                "entryReasoning": (reasoning or "")[:240],
             }
             records.append(_build_trade_record(
                 bot_name=BOT_NAME,
@@ -1704,9 +1720,11 @@ def decide_and_trade(session):
         "dailyPnL": daily_pnl, "dailyPnLPct": daily_pnl_pct,
     }
 
+    used_model = _LAST_USED_MODEL or BOT_LLM_MODEL
     portfolio["strategyPrompt"] = BOT_STRATEGY_PROMPT
     portfolio["llmProvider"] = BOT_LLM_PROVIDER
     portfolio["llmModel"] = BOT_LLM_MODEL
+    portfolio["usedModel"] = used_model
     portfolio["totalValue"] = total_value
     portfolio.setdefault("startingCash", BOT_STARTING_CASH)
 
@@ -1722,9 +1740,9 @@ def decide_and_trade(session):
     if trade_records:
         for rec in trade_records:
             logger.info(
-                f"[{BOT_NAME}/{BOT_LLM_PROVIDER}/{BOT_LLM_MODEL}] "
+                f"[{BOT_NAME}/{BOT_LLM_PROVIDER}/{used_model}] "
                 f"{rec['action']} {rec['shares']} {rec['ticker']} @ {rec['price']} -- {rec['reasoning']} "
                 f"(Position: {rec['position']} {rec['leverage']}x)"
             )
     else:
-        logger.info(f"[{BOT_NAME}/{BOT_LLM_PROVIDER}/{BOT_LLM_MODEL}] Review complete -- no decisions to execute.")
+        logger.info(f"[{BOT_NAME}/{BOT_LLM_PROVIDER}/{used_model}] Review complete -- no decisions to execute.")

@@ -117,7 +117,7 @@ frontend/                # Reference Next.js/TypeScript dashboard
 ## Reliability & Resilience
 
 - **NYSE Holiday Guard**: Both Azure `daily-timer` and AWS `bot-aws` skip runs on US market holidays using built-in observed-day & Easter/Good Friday calendar rules.
-- **Staggered Gemini Scheduling & 6-Model Fallback**: AWS Gemini bots are staggered (`19:30`, `19:36`, `19:42 UTC`) to avoid simultaneous RPM spikes, retry `503` demand spikes with `10s → 20s → 40s` backoff (4 attempts per model; fast-bail on permanent daily quota), and cascade across `gemini-3.8-flash` → `gemini-3.7-flash` → `gemini-3.6-flash` → `gemini-3.5-flash` → `gemini-3.5-flash-lite` → `gemini-3.1-flash-lite`.
+- **Staggered Gemini Scheduling & Consistent Flash Fallback**: AWS Gemini bots are staggered (`15:20/26/32` open and `19:30/36/42` close UTC) to avoid simultaneous RPM spikes, retry `503` demand spikes with `10s → 20s → 40s` backoff (4 attempts per model; fast-bail on permanent daily quota), and cascade across full `flash` models only (`gemini-3.8-flash` → `gemini-3.6-flash` → `gemini-3.5-flash`) while logging the exact `usedModel` and preserving position `entryReasoning`.
 - **Fresh News Filtering**: All Tavily searches enforce `topic="news"`, `days=5`, and social/profile domain exclusions (`tavily.com`, `linkedin.com`, `x.com`, `reddit.com`, etc.).
 - **Backoff & JSON Recovery**: Automatic exponential backoff on transient rate limits and tolerant JSON extraction if an LLM wraps its decision in markdown or preamble.
 

@@ -72,7 +72,7 @@ export function BotCard({
       initial={{ opacity: 0, x: -6 }}
       animate={{ opacity: 1, x: 0 }}
       transition={{ duration: 0.3, delay: rank * 0.04 }}
-      className="card bot-card mb-2 p-4 pl-5 transition-colors duration-150 hover:bg-surface-hi"
+      className="card bot-card mb-2 last:mb-0 p-4 pl-5 transition-colors duration-150 hover:bg-surface-hi"
       style={{ borderLeftColor: color }}
     >
       {/* Row 1: bot name + session badge + rank */}

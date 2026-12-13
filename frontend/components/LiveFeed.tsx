@@ -69,7 +69,7 @@ export function LiveFeed({
 
   return (
     <div className="flex flex-col flex-1 h-full min-h-0 gap-3">
-      <div ref={containerRef} className="card flex-1 overflow-y-auto min-h-0 divide-y divide-border">
+      <div ref={containerRef} className="card flex-1 overflow-y-auto min-h-0 max-h-[640px] lg:max-h-none divide-y divide-border">
         <AnimatePresence initial={false}>
           {visibleTrades.map((trade) => (
             <motion.div

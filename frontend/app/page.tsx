@@ -91,25 +91,27 @@ export default function TradingFloorPage() {
           <Leaderboard bots={bots} />
         </section>
 
-        {/* Right — Chart + Feed */}
-        <section className="flex flex-col gap-8 min-h-0">
-          <div>
-            <div className="section-head mb-4">
-              <span className="overline">Portfolio Performance</span>
-            </div>
-            <PortfolioChart history={history} bots={bots} />
-          </div>
-
-          <div className="flex flex-col flex-1 min-h-0">
-            <div className="flex items-center justify-between mb-4 flex-shrink-0">
-              <div className="section-head mb-0">
-                <span className="overline">Live Reasoning Feed</span>
+        {/* Right — Chart + Feed (pinned to Leaderboard height on lg+) */}
+        <div className="lg:relative min-h-0">
+          <section className="flex flex-col gap-8 min-h-0 lg:absolute lg:inset-0">
+            <div className="flex-shrink-0">
+              <div className="section-head mb-4">
+                <span className="overline">Portfolio Performance</span>
               </div>
-              <span className="num text-[12px] text-dim">{trades.length} decisions</span>
+              <PortfolioChart history={history} bots={bots} />
             </div>
-            <LiveFeed trades={trades} freshIds={freshIds} page={feedPage} onPageChange={setFeedPage} />
-          </div>
-        </section>
+
+            <div className="flex flex-col flex-1 min-h-0">
+              <div className="flex items-center justify-between mb-4 flex-shrink-0">
+                <div className="section-head mb-0">
+                  <span className="overline">Live Reasoning Feed</span>
+                </div>
+                <span className="num text-[12px] text-dim">{trades.length} decisions</span>
+              </div>
+              <LiveFeed trades={trades} freshIds={freshIds} page={feedPage} onPageChange={setFeedPage} />
+            </div>
+          </section>
+        </div>
       </div>
     </div>
   );
