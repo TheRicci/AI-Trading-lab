@@ -135,7 +135,7 @@ export function FlowBoard({ initialData, dates, selectedDate }: FlowBoardProps) 
   const [category, setCategory] = useState<"all" | "single_stock" | "index_etf">("all");
   const [optFilter, setOptFilter] = useState<"all" | "call" | "put" | "ASK" | "BID">("all");
   const [dteMode, setDteMode] = useState<"all" | "short7" | "swing" | "near">("all");
-  const [minPremium, setMinPremium] = useState<number>(0);
+  const [minPremium, setMinPremium] = useState<number>(100_000);
   const [singleLegOnly, setSingleLegOnly] = useState(true);
   const [alarmsOnly, setAlarmsOnly] = useState(false);
 
@@ -579,7 +579,20 @@ export function FlowBoard({ initialData, dates, selectedDate }: FlowBoardProps) 
           <option value={100000}>Print ≥ $100k</option>
           <option value={250000}>Print ≥ $250k</option>
           <option value={500000}>Print ≥ $500k</option>
+          <option value={1000000}>Print ≥ $1M</option>
         </select>
+
+        <button
+          type="button"
+          onClick={() => setMinPremium((v) => (v === 0 ? 100_000 : 0))}
+          className={`border px-2.5 py-1.5 font-mono text-[12px] transition-colors ${
+            minPremium === 0
+              ? "border-amber bg-amber-dim font-semibold text-amber"
+              : "border-border bg-bg text-secondary hover:border-border-hi hover:text-ink"
+          }`}
+        >
+          {minPremium === 0 ? "Showing All" : "Show All ($25k+)"}
+        </button>
 
         {/* Quick Sort Toggle */}
         <div className="flex items-center gap-1 border border-border bg-bg p-0.5 font-mono text-[12px]">
