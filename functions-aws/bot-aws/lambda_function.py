@@ -9,14 +9,15 @@ Key differences from Azure version:
   - Cosmos DB uses lazy initialization
   - No Web PubSub real-time broadcast (writes to Cosmos DB only)
 """
-import json
-import os
-import logging
-import re
-import uuid
 import datetime
-import time
+import json
+import logging
+import math
+import os
+import re
 import tempfile
+import time
+import uuid
 
 import boto3
 import requests
@@ -53,6 +54,74 @@ _cosmos_client = None
 _database = None
 _trades = None
 _history = None
+_ACTIVE_POSITIONS_META = {}
+
+
+def _get_trade_history(ticker=None, limit=5):
+    """Fetch open position entryReasoning and recent Cosmos trades on demand."""
+    try:
+        lim = max(1, min(int(limit or 5), 8))
+    except Exception:
+        lim = 5
+    tk_filter = str(ticker or "").strip().upper()
+    out = {"openPositions": [], "recentTrades": []}
+
+    for tk, pos in (_ACTIVE_POSITIONS_META or {}).items():
+        if tk_filter and tk.upper() != tk_filter:
+            continue
+        out["openPositions"].append({
+            "ticker": tk,
+            "side": pos.get("direction"),
+            "openedAt": pos.get("openedAt"),
+            "entryReasoning": (pos.get("entryReasoning") or "")[:240],
+        })
+
+    try:
+        _ensure_cosmos()
+        if tk_filter:
+            q = ("SELECT c.timestamp, c.ticker, c.action, c.position, c.leverage, "
+                 "c.price, c.realizedPnl, c.reasoning, c.trigger "
+                 "FROM c WHERE c.botName = @b AND c.ticker = @tk "
+                 "ORDER BY c.timestamp DESC OFFSET 0 LIMIT @lim")
+            params = [
+                {"name": "@b", "value": BOT_NAME},
+                {"name": "@tk", "value": tk_filter},
+                {"name": "@lim", "value": lim},
+            ]
+        else:
+            q = ("SELECT c.timestamp, c.ticker, c.action, c.position, c.leverage, "
+                 "c.price, c.realizedPnl, c.reasoning, c.trigger "
+                 "FROM c WHERE c.botName = @b "
+                 "ORDER BY c.timestamp DESC OFFSET 0 LIMIT @lim")
+            params = [
+                {"name": "@b", "value": BOT_NAME},
+                {"name": "@lim", "value": lim},
+            ]
+        rows = list(_trades.query_items(query=q, parameters=params, partition_key=BOT_NAME))
+        for r in rows[:lim]:
+            out["recentTrades"].append({
+                "ts": (r.get("timestamp") or "")[:16],
+                "ticker": r.get("ticker"),
+                "action": r.get("action"),
+                "pos": f"{r.get('position')} {r.get('leverage', 1)}x",
+                "price": r.get("price"),
+                "pnl": r.get("realizedPnl"),
+                "reason": (r.get("reasoning") or "")[:180],
+            })
+    except Exception as e:
+        out["tradeHistoryNote"] = f"History unavailable ({e})"
+
+    return json.dumps(out, separators=(",", ":"))[:1400]
+
+
+def _run_tool(name, args):
+    args = args if isinstance(args, dict) else {}
+    if name == "web_search":
+        q = str(args.get("query") or "").strip()
+        return search_tavily(q) if q else "No usable query."
+    if name == "get_trade_history":
+        return _get_trade_history(ticker=args.get("ticker"), limit=args.get("limit", 5))
+    return f"Unknown tool: {name}"
 
 def _ensure_cosmos():
     global _cosmos_client, _database, _trades, _history
@@ -328,15 +397,28 @@ def call_gemini(prompt):
         if alt not in candidate_models:
             candidate_models.append(alt)
 
-    tools = [{"functionDeclarations": [{
-        "name": "web_search",
-        "description": "Search the live web for recent financial news, macro updates, and market data.",
-        "parameters": {
-            "type": "object",
-            "properties": {"query": {"type": "string", "description": "Search query"}},
-            "required": ["query"],
+    tools = [{"functionDeclarations": [
+        {
+            "name": "web_search",
+            "description": "Search the live web for recent financial news, macro updates, and market data.",
+            "parameters": {
+                "type": "object",
+                "properties": {"query": {"type": "string", "description": "Search query"}},
+                "required": ["query"],
+            },
         },
-    }]}]
+        {
+            "name": "get_trade_history",
+            "description": "Retrieve original entry reasoning for open positions and recent closed/executed trades. Call only when prior thesis/history is needed.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "ticker": {"type": "string", "description": "Optional ticker symbol filter (e.g. NVDA)."},
+                    "limit": {"type": "integer", "description": "Max recent trades to fetch (1-8, default 5)."},
+                },
+            },
+        },
+    ]}]
 
     for model_idx, model in enumerate(candidate_models):
         url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={key}"
@@ -372,8 +454,7 @@ def call_gemini(prompt):
                         fc = call["functionCall"]
                         name = fc.get("name", "")
                         args = fc.get("args") or {}
-                        query = args.get("query", "") if isinstance(args, dict) else ""
-                        result_str = search_tavily(query) if (name == "web_search" and query) else "No usable query."
+                        result_str = _run_tool(name, args)
                         contents.append({"role": "user", "parts": [{
                             "functionResponse": {"name": name, "response": {"result": result_str}}
                         }]})
@@ -437,19 +518,24 @@ def _extract_text_tool_calls(text):
             for it in items:
                 if isinstance(it, dict):
                     fn = it.get("name") or it.get("function", {}).get("name")
-                    args = it.get("arguments") or it.get("function", {}).get("arguments", {})
-                    if fn == "web_search":
-                        if isinstance(args, dict):
-                            q = args.get("query", "")
-                        elif isinstance(args, str):
-                            try:
-                                q = json.loads(args).get("query", args)
-                            except Exception:
-                                q = args
-                        else:
-                            q = ""
-                        if q and ("web_search", q) not in calls:
-                            calls.append(("web_search", q))
+                    raw_args = it.get("arguments") or it.get("function", {}).get("arguments", {})
+                    if isinstance(raw_args, str):
+                        try:
+                            args = json.loads(raw_args)
+                        except Exception:
+                            args = {"query": raw_args} if fn == "web_search" else {}
+                    elif isinstance(raw_args, dict):
+                        args = raw_args
+                    else:
+                        args = {}
+                    if fn == "web_search" and args.get("query"):
+                        item = ("web_search", {"query": str(args["query"])})
+                        if item not in calls:
+                            calls.append(item)
+                    elif fn == "get_trade_history":
+                        item = ("get_trade_history", {"ticker": args.get("ticker", ""), "limit": args.get("limit", 5)})
+                        if item not in calls:
+                            calls.append(item)
             if calls:
                 return calls
         except Exception:
@@ -458,14 +544,16 @@ def _extract_text_tool_calls(text):
     if "web_search" in text:
         query_matches = re.findall(r'["\']query["\']\s*:\s*["\']([^"\']+)["\']', text)
         for q in query_matches:
-            if ("web_search", q) not in calls:
-                calls.append(("web_search", q))
+            item = ("web_search", {"query": q})
+            if item not in calls:
+                calls.append(item)
         if calls:
             return calls
         regex_matches = re.findall(r"web_search\s*\(\s*(?:query\s*=\s*)?[\"']([^\"']+)[\"']\s*\)", text)
         for q in regex_matches:
-            if ("web_search", q) not in calls:
-                calls.append(("web_search", q))
+            item = ("web_search", {"query": q})
+            if item not in calls:
+                calls.append(item)
 
     return calls
 
@@ -486,24 +574,40 @@ def call_openai_compatible(base_url, api_key, prompt):
     return response.json()["choices"][0]["message"]["content"]
 
 
-def call_groq_with_tavily(prompt, max_turns=2):
+def call_groq_with_tavily(prompt, max_turns=3):
     url = "https://api.groq.com/openai/v1/chat/completions"
     headers = {"Authorization": f"Bearer {GROQ_API_KEY}", "Content-Type": "application/json"}
-    tools = [{"type": "function", "function": {
-        "name": "web_search",
-        "description": "Search the live web for recent financial news and data.",
-        "parameters": {
-            "type": "object",
-            "properties": {"query": {"type": "string", "description": "Search query"}},
-            "required": ["query"],
-        },
-    }}]
+    tools = [
+        {"type": "function", "function": {
+            "name": "web_search",
+            "description": "Search the live web for recent financial news and data.",
+            "parameters": {
+                "type": "object",
+                "properties": {"query": {"type": "string", "description": "Search query"}},
+                "required": ["query"],
+            },
+        }},
+        {"type": "function", "function": {
+            "name": "get_trade_history",
+            "description": "Retrieve original entry reasoning for open positions and recent closed/executed trades. Call only if you need prior thesis/decision context.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "ticker": {"type": "string", "description": "Optional ticker filter (e.g. NVDA)."},
+                    "limit": {"type": "integer", "description": "Max recent trades (1-8, default 5)."},
+                },
+            },
+        }},
+    ]
     messages = [
-        {"role": "system", "content": "You are a professional trading analyst. You may perform 1 to 2 targeted web searches if needed, then immediately formulate your final JSON decision."},
+        {"role": "system", "content": "You are a professional trading analyst. You may call tools if needed, then immediately formulate your final JSON decision."},
         {"role": "user", "content": prompt},
     ]
 
     for turn in range(max_turns):
+        # Guard against >8k TPM 413 errors by stopping extra tool loops if context grew large
+        if turn > 0 and sum(len(json.dumps(m)) for m in messages) > 20_000:
+            break
         body = {"model": BOT_LLM_MODEL, "messages": messages, "tools": tools,
                 "tool_choice": "auto", "temperature": 0.7}
         response = post_with_retry(url, headers=headers, json_body=body, timeout=60)
@@ -528,11 +632,11 @@ def call_groq_with_tavily(prompt, max_turns=2):
             if text_calls:
                 logger.info(f"[{BOT_NAME}] Text-encoded tool calls: {text_calls}")
                 messages.append({"role": "assistant", "content": content})
-                for fn_name, query in text_calls:
-                    result_str = search_tavily(query)
+                for fn_name, fn_args in text_calls:
+                    result_str = _run_tool(fn_name, fn_args)
                     messages.append({
                         "role": "user",
-                        "content": f"Search results for '{query}':\n{result_str}\n\nPlease formulate your portfolio decisions now."
+                        "content": f"Tool results ({fn_name}):\n{result_str}\n\nPlease formulate your portfolio decisions now."
                     })
                 continue
             elif content.strip():
@@ -548,18 +652,14 @@ def call_groq_with_tavily(prompt, max_turns=2):
                 func_args = json.loads(func_args_str)
             except Exception:
                 func_args = {}
-            if func_name == "web_search":
-                query = func_args.get("query", "")
-                result_str = search_tavily(query)
-            else:
-                result_str = f"Unknown tool: {func_name}"
+            result_str = _run_tool(func_name, func_args)
             messages.append({"role": "tool", "tool_call_id": tool_call["id"], "content": result_str})
 
-        if turn == max_turns - 2:
+        if turn >= max_turns - 2:
             messages.append({"role": "user", "content": "You have completed your research. Now produce your final decision JSON object immediately."})
 
     # Final attempt
-    messages.append({"role": "user", "content": "Output ONLY your final JSON array now, starting with [ and ending with ]. Do not search anymore."})
+    messages.append({"role": "user", "content": "Output ONLY your final JSON array now, starting with [ and ending with ]. Do not call any tools."})
     body = {"model": BOT_LLM_MODEL, "messages": messages, "tools": tools,
             "tool_choice": "none", "temperature": 0.7}
     response = post_with_retry(url, headers=headers, json_body=body, timeout=60)
@@ -582,9 +682,9 @@ def call_groq_with_tavily(prompt, max_turns=2):
         if final_text_calls:
             logger.info(f"[{BOT_NAME}] Final attempt text tool call: {final_text_calls}")
             messages.append({"role": "assistant", "content": content})
-            for fn_name, query in final_text_calls:
-                result_str = search_tavily(query)
-                messages.append({"role": "user", "content": f"Search results for '{query}':\n{result_str}\n\nOutput ONLY your final JSON decision array now. No more tools."})
+            for fn_name, fn_args in final_text_calls:
+                result_str = _run_tool(fn_name, fn_args)
+                messages.append({"role": "user", "content": f"Tool results ({fn_name}):\n{result_str}\n\nOutput ONLY your final JSON decision array now. No more tools."})
             fb_body = {"model": BOT_LLM_MODEL, "messages": messages, "tools": tools,
                        "tool_choice": "none", "temperature": 0.5}
             fb_res = post_with_retry(url, headers=headers, json_body=fb_body, timeout=60)
@@ -867,11 +967,13 @@ def save_portfolio_snapshot(portfolio, total_value, session_id=None, extra_audit
 
 
 def build_portfolio_snapshot(portfolio):
+    global _ACTIVE_POSITIONS_META
     positions = []
     quotes = {}
     free_cash = max(0.0, float(portfolio.get("cash", 0)))
     total_value = free_cash
     total_margin_used = 0.0
+    _ACTIVE_POSITIONS_META = dict(portfolio.get("positions") or {})
 
     for ticker, pos_meta in portfolio.get("positions", {}).items():
         shares = pos_meta.get("shares")
@@ -1367,12 +1469,16 @@ def _build_signal_context():
     if "flow" in bot_lower or is_conf:
         flow_data = read_signal("flow")
         if flow_data:
-            signal_context += "\n\n=== OPTIONS FLOW SIGNAL DATA (Single-Leg Whales + Structure) ===\n"
+            signal_context += "\n\n=== OPTIONS FLOW SIGNAL DATA (Composite Whale Score + Structure) ===\n"
             as_of = flow_data.get("data_as_of_ny") or flow_data.get("scraped_at") or "unknown"
             signal_context += f"Date: {flow_data.get('session_date') or flow_data.get('date', 'unknown')} | As Of: {as_of}\n"
-            cboe_ratios = flow_data.get("cboe_market_ratios") or {}
+            cboe_ratios = flow_data.get("market_ratios") or flow_data.get("cboe_market_ratios") or {}
             if cboe_ratios:
-                parts = [f"{k}={v}" for k, v in cboe_ratios.items() if any(w in k for w in ("TOTAL", "EQUITY", "INDEX", "VIX", "SPX"))]
+                parts = [
+                    f"{k.replace('CBOE ', '')}={v}"
+                    for k, v in cboe_ratios.items()
+                    if any(w in k for w in ("TOTAL", "EQUITY", "INDEX", "VIX", "SPX"))
+                ]
                 if parts:
                     signal_context += "Market Put/Call Ratios: " + ", ".join(parts) + "\n"
             for label, key in (
@@ -1419,35 +1525,104 @@ def _build_signal_context():
                     signal_context += "Top Ticker Structure:\n"
                     signal_context += _fmt_ticker_struct(all_tf[:(10 if is_groq else 16)])
 
-            # Single-leg whale prints take priority (exclude exchange-confirmed MULTI-LEG spreads from main tape)
+            # Single-leg whale prints ranked by normalized Composite Whale Score (W = 0..10)
             raw_feed = flow_data.get("flow_feed") or []
-            single_whales = [
-                r for r in raw_feed
-                if r.get("exec_type") != "MULTI-LEG"
-                and r.get("multi_leg") != "MULTI-LEG"
-                and (r.get("trade_usd") or r.get("largest_trade_usd") or 0) > 0
-            ]
-            swing_whales = [r for r in single_whales if not r.get("near_expiry")]
-            tape = swing_whales if swing_whales else single_whales
+            tf_map = {t.get("ticker"): t for t in all_tf if t.get("ticker")}
+
+            def _row_score(r):
+                if r.get("whale_score") is not None and r.get("pct_ticker_prem") is not None:
+                    return float(r["whale_score"]), float(r["pct_ticker_prem"]), bool(r.get("unusual_alarm"))
+                tk = r.get("ticker") or ""
+                tf = tf_map.get(tk) or {}
+                tk_prem = max((tf.get("call_premium_usd") or 0) + (tf.get("put_premium_usd") or 0), 1)
+                usd = float(r.get("trade_usd") or r.get("largest_trade_usd") or 0)
+                pct_tk = (usd / tk_prem) * 100.0 if usd > 0 else 0.0
+                poi = float(r.get("print_oi_ratio") or 0.0)
+                dvol = float(r.get("pct_of_day_vol") or 0.0)
+                et = r.get("exec_type") or ""
+                side = r.get("side") or ""
+                dtag = r.get("det_tag") or ""
+                s_rel = min(2.7, pct_tk * 5.4)
+                s_raw = min(2.7, max(0.0, math.log10(max(usd, 10_000.0) / 25_000.0) * 1.35))
+                s_poi = min(2.3, math.sqrt(max(poi, 0.0)) * 1.2)
+                s_dvol = min(0.9, dvol / 44.4)
+                s_exec = (0.9 if et == "SWEEP" else (0.3 if et == "BLOCK" else 0.0)) + (0.5 if side in ("ASK", "BID") else 0.0)
+                h_pen = -1.5 if dtag == "ETF_PUT_HEDGE?" else 0.0
+                w_sc = round(min(10.0, max(0.0, s_rel + s_raw + s_poi + s_dvol + s_exec + h_pen)), 1)
+                alarm = bool(w_sc >= 6.5 and dtag not in ("ETF_PUT_HEDGE?", "CALL_SOLD_AT_BID", "PUT_SOLD_AT_BID", "MULTI_LEG"))
+                return w_sc, round(pct_tk, 3), alarm
+
+            short_dte_env = (os.environ.get("FLOW_DTE_MAX") or "").strip()
+            dte_max = int(short_dte_env) if short_dte_env.isdigit() else (7 if "short" in bot_lower else None)
+
+            single_whales = []
+            for r in raw_feed:
+                if r.get("exec_type") == "MULTI-LEG" or r.get("multi_leg") == "MULTI-LEG":
+                    continue
+                usd = r.get("trade_usd") or r.get("largest_trade_usd") or 0
+                if usd <= 0:
+                    continue
+                dte_val = r.get("dte")
+                if dte_max is not None and (dte_val is None or dte_val > dte_max):
+                    continue
+                w_sc, pct_tk, alarm = _row_score(r)
+                rc = dict(r)
+                rc["_w"] = w_sc
+                rc["_pct_tk"] = pct_tk
+                rc["_alarm"] = alarm
+                single_whales.append(rc)
+
+            single_whales.sort(
+                key=lambda r: (r["_w"], r.get("trade_usd") or r.get("largest_trade_usd") or 0),
+                reverse=True,
+            )
+
+            # Adaptive ticker cap: only diversify (<=2/ticker) when >=6 distinct tickers have strong signals
+            strong_tickers = {
+                r.get("ticker") for r in single_whales
+                if r["_w"] >= 6.0 and r.get("det_tag") not in ("ETF_PUT_HEDGE?", "CALL_SOLD_AT_BID", "PUT_SOLD_AT_BID", "MULTI_LEG")
+            }
+            max_per_tk = 2 if len(strong_tickers) >= 6 else 4
             tape_cap = 10 if (is_conf and is_groq) else (12 if is_groq else 18)
+
+            tape = []
+            seen_tk = {}
+            for r in single_whales:
+                tk = r.get("ticker")
+                if seen_tk.get(tk, 0) >= max_per_tk:
+                    continue
+                seen_tk[tk] = seen_tk.get(tk, 0) + 1
+                tape.append(r)
+                if len(tape) >= tape_cap:
+                    break
+            if len(tape) < tape_cap and len(single_whales) > len(tape):
+                used_ids = {id(x) for x in tape}
+                for r in single_whales:
+                    if id(r) not in used_ids:
+                        tape.append(r)
+                        if len(tape) >= tape_cap:
+                            break
+
             if tape:
-                signal_context += "Individual Single-Leg Whale Prints Tape (NY time, multi-leg spreads excluded):\n"
-                for fr in tape[:tape_cap]:
+                dte_note = f"0-{dte_max}d Short-DTE" if dte_max is not None else "All DTEs — weigh 0-3d gamma/lag risk vs 7-45d swings"
+                signal_context += f"Top Single-Leg Whale Prints ({dte_note}; ranked by Whale Score W=0..10: tkPrem% + print/OI + dayVol% + urgency + $):\n"
+                for fr in tape:
                     ts = fr.get("time_ny") or fr.get("largest_trade_time_ny") or "-"
                     usd = fr.get("trade_usd") or fr.get("largest_trade_usd") or 0
                     cts = fr.get("trade_contracts") or fr.get("largest_trade_contracts") or 0
                     px = fr.get("trade_price") or fr.get("largest_trade_price") or 0
                     exec_t = fr.get("exec_type") or "BLOCK"
-                    side_s = f" [{fr['side']}]" if fr.get("side") else ""
-                    tag_s = f" [{fr['det_tag']}]" if fr.get("det_tag") else ""
+                    side_s = f"[{fr['side']}]" if fr.get("side") else ""
+                    tag_s = f"[{fr['det_tag']}]" if fr.get("det_tag") else ""
+                    alarm_s = " [ALARM]" if fr.get("_alarm") else ""
                     itm_s = f", ITM={fr['itm_pct']}%" if fr.get("itm_pct") is not None else ""
                     dvol_s = f", dayVol%={fr['pct_of_day_vol']}%" if fr.get("pct_of_day_vol") is not None else ""
                     poi_s = f", print/OI={fr['print_oi_ratio']}x" if fr.get("print_oi_ratio") is not None else ""
                     signal_context += (
-                        f"  * {ts} | {fr.get('ticker', '?')} {fr.get('type', '?').upper()} "
+                        f"  * W={fr['_w']}/10{alarm_s} | {ts} | {fr.get('ticker', '?')} {fr.get('type', '?').upper()} "
                         f"${fr.get('strike', '?')} exp={fr.get('expiry', '?')} ({fr.get('dte', '?')}d{itm_s}) "
-                        f"[{exec_t}]{side_s}{tag_s} | trade=${usd:,} ({cts:,} cts @ ${px}), "
-                        f"vol/OI={fr.get('vol_oi_ratio', 0)}x{poi_s}{dvol_s}\n"
+                        f"[{exec_t}]{side_s}{tag_s} | trade=${usd:,} ({cts:,}@${px}), "
+                        f"tkPrem%={fr['_pct_tk']}%, vol/OI={fr.get('vol_oi_ratio', 0)}x{poi_s}{dvol_s}\n"
                     )
             if flow_data.get("tavily_flow_intel"):
                 for ti in flow_data["tavily_flow_intel"][:2]:
@@ -1460,11 +1635,13 @@ def _build_signal_context():
 
 def ask_llm_for_decision(portfolio_snapshot, session):
     signal_context = _build_signal_context()
+    is_groq = BOT_LLM_PROVIDER in ("groq", "groq_tavily") or "qwen" in BOT_NAME.lower() or "gptoss" in BOT_NAME.lower()
 
-    prompt = f"""{BOT_STRATEGY_PROMPT}
+    def _build_prompt_text(snap, reason_note=""):
+        return f"""{BOT_STRATEGY_PROMPT}
 {signal_context}
 
-Use live web search to independently find the assets, news, filings, earnings, macro events, price history, technical levels, and metrics you need.
+Use live web search if you need breaking news/filings. You also have `get_trade_history` to inspect closed decisions or full entry theses on demand.{reason_note}
 
 SUPPORTED MARKETS & TICKER FORMATS:
 1. US Equities & ETFs: Use standard ticker (e.g. NVDA, AAPL, SPY, QQQ, TSLA, GLD, TLT)
@@ -1473,7 +1650,7 @@ SUPPORTED MARKETS & TICKER FORMATS:
 4. Currencies / Forex: Use YAHOO format (e.g. GBPUSD=X, EURUSD=X)
 
 This is your complete portfolio marked to live prices:
-{json.dumps(portfolio_snapshot, separators=(',', ':'))}
+{json.dumps(snap, separators=(',', ':'))}
 
 Trigger: market {session} (a scheduled review)
 
@@ -1492,6 +1669,22 @@ Example:
   {{"ticker": "NVDA", "type": "stock", "position": "long", "cash_amount": 25000, "leverage": 1.0, "reasoning": "Strong catalyst."}}
 ]
 """
+
+    prompt = _build_prompt_text(portfolio_snapshot)
+    has_reasoning = any("entryReasoning" in p for p in (portfolio_snapshot.get("positions") or []))
+    # Only strip inline entryReasoning from Turn 1 if Turn 1 is getting tight for Groq's 8k TPM limit (~2,600+ tok)
+    if is_groq and has_reasoning and len(prompt) > 10_400:
+        compact_snap = dict(portfolio_snapshot)
+        compact_snap["positions"] = [
+            {k: v for k, v in p.items() if k != "entryReasoning"}
+            for p in (portfolio_snapshot.get("positions") or [])
+        ]
+        prompt = _build_prompt_text(
+            compact_snap,
+            reason_note="\n(Open position entryReasonings omitted to keep Turn 1 lean; call get_trade_history if needed.)",
+        )
+        logger.info(f"[{BOT_NAME}] Compacted Turn 1 snapshot (omitted inline entryReasoning, prompt chars={len(prompt)})")
+
     text = call_llm(prompt).strip()
 
     md_match = re.search(r"```(?:json)?\s*(\[.*?\]|\{.*?\})\s*```", text, re.DOTALL | re.IGNORECASE)
@@ -1524,8 +1717,8 @@ def decide_and_trade(session):
     else:
         CURRENT_TAVILY_KEY = os.environ.get("TAVILY_OPEN_API_KEY") or os.environ.get("TAVILY_CLOSE_API_KEY")
 
-    # Stagger Groq bots to prevent TPM collisions
-    if BOT_LLM_PROVIDER in ("groq", "groq_tavily"):
+    # Stagger Groq bots to prevent TPM collisions (solo short-DTE schedule needs no extra sleep)
+    if BOT_LLM_PROVIDER in ("groq", "groq_tavily") and "short" not in BOT_NAME.lower():
         if "qwen" in BOT_NAME.lower():
             logger.info(f"[{BOT_NAME}] Staggering Groq start by 15s...")
             time.sleep(15.0)

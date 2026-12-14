@@ -1,5 +1,6 @@
 # ── Scraper schedules ────────────────────────────────────────────────
-# Fed scraper: every 2 hours at :50 during US market hours in America/New_York (Mon-Fri)
+# Fed scraper: 06:50, 09:50 (T-10m before Open Fed/Conf bots), 12:50 ET
+# plus dedicated 15:20 ET pre-close rule (T-10m before 15:30 ET Close bots).
 resource "aws_scheduler_schedule" "fed_scraper" {
   name       = "fed-scraper-schedule"
   group_name = "default"
@@ -8,7 +9,7 @@ resource "aws_scheduler_schedule" "fed_scraper" {
     mode = "OFF"
   }
 
-  schedule_expression          = "cron(50 6,8,10,12,14 ? * MON-FRI *)"
+  schedule_expression          = "cron(50 6,9,12 ? * MON-FRI *)"
   schedule_expression_timezone = "America/New_York"
 
   target {
@@ -25,6 +26,33 @@ resource "aws_lambda_permission" "fed_scraper_scheduler" {
   function_name = aws_lambda_function.fed_scraper.function_name
   principal     = "scheduler.amazonaws.com"
   source_arn    = aws_scheduler_schedule.fed_scraper.arn
+}
+
+resource "aws_scheduler_schedule" "fed_scraper_preclose" {
+  name       = "fed-scraper-preclose-schedule"
+  group_name = "default"
+
+  flexible_time_window {
+    mode = "OFF"
+  }
+
+  schedule_expression          = "cron(20 15 ? * MON-FRI *)"
+  schedule_expression_timezone = "America/New_York"
+
+  target {
+    arn      = aws_lambda_function.fed_scraper.arn
+    role_arn = aws_iam_role.scheduler_exec.arn
+
+    input = jsonencode({ source = "scheduled-preclose" })
+  }
+}
+
+resource "aws_lambda_permission" "fed_scraper_preclose_scheduler" {
+  statement_id  = "AllowPrecloseScheduler"
+  action        = "lambda:InvokeFunction"
+  function_name = aws_lambda_function.fed_scraper.function_name
+  principal     = "scheduler.amazonaws.com"
+  source_arn    = aws_scheduler_schedule.fed_scraper_preclose.arn
 }
 
 # Flow scraper: every 15 minutes across US market hours (09:00-16:45 ET Mon-Fri)
@@ -70,7 +98,7 @@ resource "aws_scheduler_schedule" "bot_open" {
     mode = "OFF"
   }
 
-  schedule_expression          = "cron(${each.value.schedule_offset_minutes} 10 ? * MON-FRI *)"
+  schedule_expression          = coalesce(each.value.open_cron_et, "cron(${each.value.schedule_offset_minutes} 10 ? * MON-FRI *)")
   schedule_expression_timezone = "America/New_York"
 
   target {
@@ -91,9 +119,40 @@ resource "aws_lambda_permission" "bot_open_scheduler" {
   source_arn    = aws_scheduler_schedule.bot_open[each.key].arn
 }
 
+# ── Bot mid-day schedules (e.g. Short-DTE 3x/day bots) ───────────────
+resource "aws_scheduler_schedule" "bot_mid" {
+  for_each = { for k, v in var.bots : k => v if contains(v.allowed_sessions, "mid") && v.mid_cron_et != null }
+
+  name       = "bot-mid-${replace(each.key, "_", "-")}"
+  group_name = "default"
+
+  flexible_time_window {
+    mode = "OFF"
+  }
+
+  schedule_expression          = each.value.mid_cron_et
+  schedule_expression_timezone = "America/New_York"
+
+  target {
+    arn      = aws_lambda_function.bot[each.key].arn
+    role_arn = aws_iam_role.scheduler_exec.arn
+
+    input = jsonencode({ session = "mid" })
+  }
+}
+
+resource "aws_lambda_permission" "bot_mid_scheduler" {
+  for_each = { for k, v in var.bots : k => v if contains(v.allowed_sessions, "mid") && v.mid_cron_et != null }
+
+  statement_id  = "AllowMidScheduler"
+  action        = "lambda:InvokeFunction"
+  function_name = aws_lambda_function.bot[each.key].function_name
+  principal     = "scheduler.amazonaws.com"
+  source_arn    = aws_scheduler_schedule.bot_mid[each.key].arn
+}
+
 # ── Bot close-session schedules ──────────────────────────────────────
-# Runs at 15:30+ ET (America/New_York, 30m before close) using schedule_offset_minutes
-# (Gemini: 0/6/12 min -> 15:30/36/42 ET; Groq conf bots: +2 min -> 15:32 ET).
+# Runs at 15:30+ ET (or per-bot close_cron_et override) in America/New_York.
 resource "aws_scheduler_schedule" "bot_close" {
   for_each = { for k, v in var.bots : k => v if contains(v.allowed_sessions, "close") }
 
@@ -104,7 +163,7 @@ resource "aws_scheduler_schedule" "bot_close" {
     mode = "OFF"
   }
 
-  schedule_expression          = "cron(${30 + each.value.schedule_offset_minutes} 15 ? * MON-FRI *)"
+  schedule_expression          = coalesce(each.value.close_cron_et, "cron(${30 + each.value.schedule_offset_minutes} 15 ? * MON-FRI *)")
   schedule_expression_timezone = "America/New_York"
 
   target {
