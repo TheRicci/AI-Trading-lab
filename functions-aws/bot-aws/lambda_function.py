@@ -1672,7 +1672,8 @@ Choose deliberate portfolio adjustments. Output up to 5 decisions.
 For each: ticker, type ("stock"/"etf"/"crypto"/"forex"/"brazil"), position ("long"/"short"),
 cash_amount (margin to allocate; 0 to close), leverage (1.0 to 10.0), reasoning.
 
-Holding is implicit — omit tickers you want to keep.
+Holding is implicit — omit tickers you want to keep (return [] to hold all current positions unchanged, or remain idle if in cash).
+"No new signal" / "do not enter" applies ONLY to opening NEW trades — NEVER close an open position just because today's news/flow is quiet. Close (cash_amount: 0) or adjust an open position only if its original thesis invalidated, reversed, or reached your target/horizon.
 One active position per ticker: you can hold only one position per ticker (either spot OR leveraged, long OR short). To add to or reduce an existing position, output the new total `cash_amount` with the SAME `position` and `leverage`. If you output a different `position` or `leverage` for an already-held ticker, the existing position is closed first and replaced.
 List closes first.
 

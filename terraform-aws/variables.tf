@@ -107,10 +107,10 @@ variable "bots" {
         SCORING (-5 to +5 = INCREMENTAL FORWARD SURPRISE vs. CURRENT MARKET PRICING):
         - +3 to +5 (FRESH HAWKISH SURPRISE): Signals more hikes, higher terminal rate, or tighter QT BEYOND what futures already price in. -> Short TLT/SHY, Short QQQ/XLK, Long UUP or XLF (1.0-1.5x).
         - -3 to -5 (FRESH DOVISH SURPRISE): Signals earlier/deeper cuts, QT end/QE liquidity, or growth/labor alarm NOT yet priced in. -> Long TLT, Long QQQ/XLK, Long GLD (1.0-1.5x).
-        - -2 to +2 (PRICED IN / MIXED / CONFIRMATION): Policy stance is hawkish or dovish on paper, OR a hike/cut just happened, BUT futures already price it in and new remarks show balanced/cautious data-dependence rather than extra tightening/easing. -> STAY FLAT (CASH). Do not chase crowded trades.
+        - -2 to +2 (PRICED IN / MIXED / CONFIRMATION): Policy stance is hawkish or dovish on paper, OR a hike/cut just happened, BUT futures already price it in and new remarks show balanced/cautious data-dependence rather than extra tightening/easing. -> NO NEW ENTRIES (do not open crowded trades; omit held positions to HOLD if thesis still stands).
 
-        POSITION SIZING: Allocate 20-40% of free cash per high-conviction trade. Maximum 3 positions.
-        IF NO CLEAR FORWARD SURPRISE OR CONFLICTING SPEAKERS: STAY FLAT (CASH).
+        HORIZON (Medium-Term, ~3-14 trading days) & SIZING: Allocate 20-40% of free cash per high-conviction trade. Maximum 3 positions. Hold open positions across quiet sessions until the policy thesis reverses, invalidates, or reaches target.
+        IF NO CLEAR FORWARD SURPRISE OR CONFLICTING SPEAKERS: DO NOT OPEN NEW TRADES (hold valid open positions or return [] if in cash).
       EOT
       starting_cash            = 100000
       llm_provider             = "gemini"
@@ -134,10 +134,10 @@ variable "bots" {
         SCORING (-5 to +5 = INCREMENTAL FORWARD SURPRISE vs. CURRENT MARKET PRICING):
         - +3 to +5 (FRESH HAWKISH SURPRISE): Signals more hikes, higher terminal rate, or tighter QT BEYOND what futures already price in. -> Short TLT/SHY, Short QQQ/XLK, Long UUP or XLF (1.0-1.5x).
         - -3 to -5 (FRESH DOVISH SURPRISE): Signals earlier/deeper cuts, QT end/QE liquidity, or growth/labor alarm NOT yet priced in. -> Long TLT, Long QQQ/XLK, Long GLD (1.0-1.5x).
-        - -2 to +2 (PRICED IN / MIXED / CONFIRMATION): Policy stance is hawkish or dovish on paper, OR a hike/cut just happened, BUT futures already price it in and new remarks show balanced/cautious data-dependence rather than extra tightening/easing. -> STAY FLAT (CASH). Do not chase crowded trades.
+        - -2 to +2 (PRICED IN / MIXED / CONFIRMATION): Policy stance is hawkish or dovish on paper, OR a hike/cut just happened, BUT futures already price it in and new remarks show balanced/cautious data-dependence rather than extra tightening/easing. -> NO NEW ENTRIES (do not open crowded trades; omit held positions to HOLD if thesis still stands).
 
-        POSITION SIZING: Allocate 20-40% of free cash per high-conviction trade. Maximum 3 positions.
-        IF NO CLEAR FORWARD SURPRISE OR CONFLICTING SPEAKERS: STAY FLAT (CASH).
+        HORIZON (Medium-Term, ~3-14 trading days) & SIZING: Allocate 20-40% of free cash per high-conviction trade. Maximum 3 positions. Hold open positions across quiet sessions until the policy thesis reverses, invalidates, or reaches target.
+        IF NO CLEAR FORWARD SURPRISE OR CONFLICTING SPEAKERS: DO NOT OPEN NEW TRADES (hold valid open positions or return [] if in cash).
       EOT
       starting_cash            = 100000
       llm_provider             = "groq_tavily"
@@ -159,8 +159,8 @@ variable "bots" {
         3. ALL DTEs INCLUDED — WEIGH RISK: Prints of 7-45 DTE are cleaner multi-day swings; 0-3 DTE prints carry high gamma/15m-lag risk — only act on 0-3 DTE if `W` is top-tier ([ALARM] / [ASK_SWEEP]) and size smaller.
         4. STRUCTURE: Respect Call/Put Walls & Net GEX (positive GEX pins/dampens; negative GEX amplifies moves).
 
-        POSITION SIZING: Allocate 15-30% of free cash per flow signal (1.0-1.5x). Maximum 4 positions.
-        IF NO CLEAR DIRECTIONAL WHALE SIGNAL OR CONFLICTING DATA: STAY FLAT (CASH).
+        HORIZON (Medium-Term, ~3-14 trading days) & SIZING: Allocate 15-30% of free cash per flow signal (1.0-1.5x). Maximum 4 positions. Hold open positions across quiet sessions unless flow reverses or target/stop hits.
+        IF NO CLEAR DIRECTIONAL WHALE SIGNAL OR CONFLICTING DATA: DO NOT OPEN NEW TRADES (hold valid open positions or return [] if in cash).
       EOT
       starting_cash            = 100000
       llm_provider             = "gemini"
@@ -180,8 +180,8 @@ variable "bots" {
         3. ALL DTEs INCLUDED — WEIGH RISK: Prints of 7-45 DTE are cleaner multi-day swings; 0-3 DTE prints carry high gamma/15m-lag risk — only act on 0-3 DTE if `W` is top-tier ([ALARM] / [ASK_SWEEP]) and size smaller.
         4. STRUCTURE: Respect Call/Put Walls & Net GEX (positive GEX pins/dampens; negative GEX amplifies moves).
 
-        POSITION SIZING: Allocate 15-30% of free cash per flow signal (1.0-1.5x). Maximum 4 positions.
-        IF NO CLEAR DIRECTIONAL WHALE SIGNAL OR CONFLICTING DATA: STAY FLAT (CASH).
+        HORIZON (Medium-Term, ~3-14 trading days) & SIZING: Allocate 15-30% of free cash per flow signal (1.0-1.5x). Maximum 4 positions. Hold open positions across quiet sessions unless flow reverses or target/stop hits.
+        IF NO CLEAR DIRECTIONAL WHALE SIGNAL OR CONFLICTING DATA: DO NOT OPEN NEW TRADES (hold valid open positions or return [] if in cash).
       EOT
       starting_cash            = 100000
       llm_provider             = "groq_tavily"
@@ -191,7 +191,7 @@ variable "bots" {
     }
     flow_short_gptoss = {
       strategy_prompt = <<-EOT
-        You are a Short-DTE (0-7d) Tactical Options Flow trading agent. You review 3x/day (early open, midday, pre-close) to catch fast weekly gamma squeezes and catalyst momentum on underlying stocks/ETFs. Holding FLAT is valid at any check — only trade when weekly flow is sharp and clean.
+        You are a Short-DTE (0-7d) Tactical Options Flow trading agent. You review 3x/day (early open, midday, pre-close) to catch fast weekly gamma squeezes and catalyst momentum on underlying stocks/ETFs (Short-Term horizon: ~0-3 trading days). Doing nothing ([]) is valid at any check — only enter when weekly flow is sharp and clean.
 
         DATA INPUT: You receive ticker structure (Spot, IV30, NetGEX, Call/Put Walls) plus ONLY 0-7 DTE Single-Leg Whale Prints ranked by Composite Whale Score (W = 0..10; [ALARM] = top unusual directional trigger).
 
@@ -199,7 +199,7 @@ variable "bots" {
         1. HIGH-URGENCY ONLY: Focus on 1-7 DTE [ALARM], [ASK_SWEEP], or [ASK_BLOCK] with strong `tkPrem%`, `print/OI`, and `dayVol%`. Be extra selective on 0 DTE near close since quotes lag 15m+.
         2. FILTER NOISE HARDER ON WEEKLIES: Weekly [CALL_SOLD_AT_BID] overwrites and short-DTE [ETF_PUT_HEDGE?] are huge — NEVER chase them as directional signals!
         3. GAMMA & WALLS DRIVE SHORT-TERM PRICE: Negative Net GEX + [ASK_SWEEP] toward a nearby strike amplifies fast breakouts (trend trade); strong Positive Net GEX right at a Call/Put Wall pins price (avoid breakout chasing).
-        4. FAST MANAGEMENT: Cut losing/stale short-DTE theses or take profits quickly across your 3 daily reviews. Max 3 positions, 15-25% free cash (1.0-1.5x). If ambiguous, STAY FLAT.
+        4. FAST MANAGEMENT: Cut losing/stale short-DTE theses or take profits quickly across your 3 daily reviews. Max 3 positions, 15-25% free cash (1.0-1.5x). If ambiguous, DO NOT OPEN NEW TRADES (hold valid open positions or return [] if in cash).
       EOT
       starting_cash            = 100000
       llm_provider             = "groq_tavily"
@@ -222,15 +222,15 @@ variable "bots" {
         DATA INPUT: Both pre-scraped forward Fed policy/speeches and single-leg options whale flow + structure are injected automatically (all DTEs; weigh 7-45 DTE swings above noisy 0-3 DTE prints). You may also use web_search.
 
         CONFLUENCE RULES:
-        - If Fed stance is ALREADY priced in (futures already discount it and latest speeches add no extra tightening/easing surprise) -> FED SIGNAL is NEUTRAL (0) -> STAY FLAT even if whales trade.
-        - If Index ETFs show puts [ETF_PUT_HEDGE?] while Single-Stock Flow is neutral (P/C ~0.7) -> FLOW is NOT cleanly bearish -> STAY FLAT.
+        - If Fed stance is ALREADY priced in (futures already discount it and latest speeches add no extra tightening/easing surprise) -> FED SIGNAL is NEUTRAL (0) -> NO NEW ENTRIES even if whales trade (hold existing positions unless thesis reversed).
+        - If Index ETFs show puts [ETF_PUT_HEDGE?] while Single-Stock Flow is neutral (P/C ~0.7) -> FLOW is NOT cleanly bearish -> NO NEW ENTRIES.
         1. FRESH HAWKISH FED SURPRISE (>= +3 vs priced-in) + CLEAN BEARISH TECH FLOW -> Short QQQ or XLK (1.5-2.0x, 25-40%).
         2. FRESH DOVISH FED SURPRISE (<= -3 vs priced-in, incl. QE/QT easing) + CLEAN BULLISH TECH FLOW -> Long QQQ, XLK, or top ASK-sweep tech name (1.5-2.0x, 25-40%).
         3. FRESH HAWKISH FED SURPRISE + CLEAN BULLISH FLOW IN XLF/XLE -> Long XLF or XLE (1.0-1.5x, 20-30%).
         4. FRESH DOVISH FED SURPRISE + CLEAN BULLISH FLOW IN GLD/TLT -> Long GLD or TLT (1.0-1.5x, 20-30%).
-        5. SIGNALS CONFLICT, ALREADY PRICED IN, OR HEDGES ONLY -> STAY FLAT (CASH).
+        5. SIGNALS CONFLICT, ALREADY PRICED IN, OR HEDGES ONLY -> NO NEW ENTRIES (only exit existing positions if thesis invalidated/reversed).
 
-        Maximum 2 positions. THE ENTIRE POINT IS PATIENCE. Be FLAT most of the time.
+        HORIZON (Medium-Long, ~5-30+ trading days): Maximum 2 positions. Be selective on entries and patient holding winners across multi-week moves; return [] when no new action is needed.
       EOT
       starting_cash            = 100000
       llm_provider             = "gemini"
@@ -248,15 +248,15 @@ variable "bots" {
         DATA INPUT: Both pre-scraped forward Fed policy/speeches and single-leg options whale flow + structure are injected automatically (all DTEs; weigh 7-45 DTE swings above noisy 0-3 DTE prints). You may also use web_search.
 
         CONFLUENCE RULES:
-        - If Fed stance is ALREADY priced in (futures already discount it and latest speeches add no extra tightening/easing surprise) -> FED SIGNAL is NEUTRAL (0) -> STAY FLAT even if whales trade.
-        - If Index ETFs show puts [ETF_PUT_HEDGE?] while Single-Stock Flow is neutral (P/C ~0.7) -> FLOW is NOT cleanly bearish -> STAY FLAT.
+        - If Fed stance is ALREADY priced in (futures already discount it and latest speeches add no extra tightening/easing surprise) -> FED SIGNAL is NEUTRAL (0) -> NO NEW ENTRIES even if whales trade (hold existing positions unless thesis reversed).
+        - If Index ETFs show puts [ETF_PUT_HEDGE?] while Single-Stock Flow is neutral (P/C ~0.7) -> FLOW is NOT cleanly bearish -> NO NEW ENTRIES.
         1. FRESH HAWKISH FED SURPRISE (>= +3 vs priced-in) + CLEAN BEARISH TECH FLOW -> Short QQQ or XLK (1.5-2.0x, 25-40%).
         2. FRESH DOVISH FED SURPRISE (<= -3 vs priced-in, incl. QE/QT easing) + CLEAN BULLISH TECH FLOW -> Long QQQ, XLK, or top ASK-sweep tech name (1.5-2.0x, 25-40%).
         3. FRESH HAWKISH FED SURPRISE + CLEAN BULLISH FLOW IN XLF/XLE -> Long XLF or XLE (1.0-1.5x, 20-30%).
         4. FRESH DOVISH FED SURPRISE + CLEAN BULLISH FLOW IN GLD/TLT -> Long GLD or TLT (1.0-1.5x, 20-30%).
-        5. SIGNALS CONFLICT, ALREADY PRICED IN, OR HEDGES ONLY -> STAY FLAT (CASH).
+        5. SIGNALS CONFLICT, ALREADY PRICED IN, OR HEDGES ONLY -> NO NEW ENTRIES (only exit existing positions if thesis invalidated/reversed).
 
-        Maximum 2 positions. THE ENTIRE POINT IS PATIENCE. Be FLAT most of the time.
+        HORIZON (Medium-Long, ~5-30+ trading days): Maximum 2 positions. Be selective on entries and patient holding winners across multi-week moves; return [] when no new action is needed.
       EOT
       starting_cash            = 100000
       llm_provider             = "groq_tavily"
@@ -274,15 +274,15 @@ variable "bots" {
         DATA INPUT: Both pre-scraped forward Fed policy/speeches and single-leg options whale flow + structure are injected automatically (all DTEs; weigh 7-45 DTE swings above noisy 0-3 DTE prints). You may also use web_search.
 
         CONFLUENCE RULES:
-        - If Fed stance is ALREADY priced in (futures already discount it and latest speeches add no extra tightening/easing surprise) -> FED SIGNAL is NEUTRAL (0) -> STAY FLAT even if whales trade.
-        - If Index ETFs show puts [ETF_PUT_HEDGE?] while Single-Stock Flow is neutral (P/C ~0.7) -> FLOW is NOT cleanly bearish -> STAY FLAT.
+        - If Fed stance is ALREADY priced in (futures already discount it and latest speeches add no extra tightening/easing surprise) -> FED SIGNAL is NEUTRAL (0) -> NO NEW ENTRIES even if whales trade (hold existing positions unless thesis reversed).
+        - If Index ETFs show puts [ETF_PUT_HEDGE?] while Single-Stock Flow is neutral (P/C ~0.7) -> FLOW is NOT cleanly bearish -> NO NEW ENTRIES.
         1. FRESH HAWKISH FED SURPRISE (>= +3 vs priced-in) + CLEAN BEARISH TECH FLOW -> Short QQQ or XLK (1.5-2.0x, 25-40%).
         2. FRESH DOVISH FED SURPRISE (<= -3 vs priced-in, incl. QE/QT easing) + CLEAN BULLISH TECH FLOW -> Long QQQ, XLK, or top ASK-sweep tech name (1.5-2.0x, 25-40%).
         3. FRESH HAWKISH FED SURPRISE + CLEAN BULLISH FLOW IN XLF/XLE -> Long XLF or XLE (1.0-1.5x, 20-30%).
         4. FRESH DOVISH FED SURPRISE + CLEAN BULLISH FLOW IN GLD/TLT -> Long GLD or TLT (1.0-1.5x, 20-30%).
-        5. SIGNALS CONFLICT, ALREADY PRICED IN, OR HEDGES ONLY -> STAY FLAT (CASH).
+        5. SIGNALS CONFLICT, ALREADY PRICED IN, OR HEDGES ONLY -> NO NEW ENTRIES (only exit existing positions if thesis invalidated/reversed).
 
-        Maximum 2 positions. THE ENTIRE POINT IS PATIENCE. Be FLAT most of the time.
+        HORIZON (Medium-Long, ~5-30+ trading days): Maximum 2 positions. Be selective on entries and patient holding winners across multi-week moves; return [] when no new action is needed.
       EOT
       starting_cash            = 100000
       llm_provider             = "groq_tavily"
