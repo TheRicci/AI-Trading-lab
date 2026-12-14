@@ -281,7 +281,7 @@ const SCRAPERS: ScraperDef[] = [
     utcTimes: [`${etToUtc(9, 0)}–${etToUtc(16, 45)} (15m)`],
     etTimes: ["9:00 AM–4:45 PM (15m)"],
     color: "#22d3ee",
-    description: "Scores unusual single-leg Whale Prints (0-10), Unusual Alarms (W >= 6.5), NetGEX & Call/Put Walls every 15m",
+    description: "Scores unusual single-leg Whale Prints (0-10), Unusual Alarms (W >= 6.3), NetGEX & Call/Put Walls every 15m",
   },
 ];
 

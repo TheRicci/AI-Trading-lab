@@ -1538,18 +1538,32 @@ def _build_signal_context():
                 usd = float(r.get("trade_usd") or r.get("largest_trade_usd") or 0)
                 pct_tk = (usd / tk_prem) * 100.0 if usd > 0 else 0.0
                 poi = float(r.get("print_oi_ratio") or 0.0)
+                vol_oi = float(r.get("vol_oi_ratio") or 0.0)
+                poi_eff = poi if poi > 0 else min(vol_oi, 10.0) * 0.45
                 dvol = float(r.get("pct_of_day_vol") or 0.0)
+                dvol_eff = dvol if r.get("pct_of_day_vol") is not None else (22.0 if usd >= 1_000_000 else 0.0)
                 et = r.get("exec_type") or ""
                 side = r.get("side") or ""
+                opt_t = (r.get("type") or "").lower()
+                dte_v = r.get("dte")
+                itm_v = r.get("itm_pct")
                 dtag = r.get("det_tag") or ""
+                if not dtag:
+                    if side == "BID" and opt_t == "call" and itm_v is not None and itm_v <= 1.0:
+                        dtag = "CALL_SOLD_AT_BID"
+                    elif side == "BID" and opt_t == "put" and itm_v is not None and itm_v <= 1.0:
+                        dtag = "PUT_SOLD_AT_BID"
+                    elif r.get("category") == "index_etf" and opt_t == "put" and dte_v is not None and dte_v <= 14 and usd < 1_000_000:
+                        dtag = "ETF_PUT_HEDGE?"
                 s_rel = min(2.7, pct_tk * 5.4)
-                s_raw = min(2.7, max(0.0, math.log10(max(usd, 10_000.0) / 25_000.0) * 1.35))
-                s_poi = min(2.3, math.sqrt(max(poi, 0.0)) * 1.2)
-                s_dvol = min(0.9, dvol / 44.4)
-                s_exec = (0.9 if et == "SWEEP" else (0.3 if et == "BLOCK" else 0.0)) + (0.5 if side in ("ASK", "BID") else 0.0)
-                h_pen = -1.5 if dtag == "ETF_PUT_HEDGE?" else 0.0
+                s_raw = min(2.7, max(0.0, math.log10(max(usd, 10_000.0) / 25_000.0) * 1.18))
+                s_poi = min(2.3, math.sqrt(max(poi_eff, 0.0)) * 1.2)
+                s_dvol = min(0.9, dvol_eff / 44.4)
+                exec_base = 0.9 if et == "SWEEP" else (0.7 if usd >= 750_000 else 0.35)
+                s_exec = exec_base + (0.5 if side in ("ASK", "BID") else 0.0)
+                h_pen = -0.4 if (dtag == "ETF_PUT_HEDGE?" and usd < 1_000_000) else 0.0
                 w_sc = round(min(10.0, max(0.0, s_rel + s_raw + s_poi + s_dvol + s_exec + h_pen)), 1)
-                alarm = bool(w_sc >= 6.5 and dtag not in ("ETF_PUT_HEDGE?", "CALL_SOLD_AT_BID", "PUT_SOLD_AT_BID", "MULTI_LEG"))
+                alarm = bool(w_sc >= 6.3 and dtag not in ("ETF_PUT_HEDGE?", "CALL_SOLD_AT_BID", "MULTI_LEG"))
                 return w_sc, round(pct_tk, 3), alarm
 
             short_dte_env = (os.environ.get("FLOW_DTE_MAX") or "").strip()

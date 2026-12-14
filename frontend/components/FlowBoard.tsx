@@ -78,33 +78,43 @@ function computeWhaleMetrics(
     return { whaleScore: 0, pctTk, alarm: false, tradeUsd };
   }
 
+  const optType = (row.type ?? "").toLowerCase();
+  const side = row.side ?? "";
+  let detTag = row.det_tag ?? "";
+  if (!detTag) {
+    if (side === "BID" && optType === "call" && row.itm_pct != null && row.itm_pct <= 1.0) {
+      detTag = "CALL_SOLD_AT_BID";
+    } else if (side === "BID" && optType === "put" && row.itm_pct != null && row.itm_pct <= 1.0) {
+      detTag = "PUT_SOLD_AT_BID";
+    } else if (row.category === "index_etf" && optType === "put" && row.dte != null && row.dte <= 14 && tradeUsd < 1_000_000) {
+      detTag = "ETF_PUT_HEDGE?";
+    }
+  }
+
   let whaleScore = row.whale_score ?? null;
   if (whaleScore == null) {
     const poi = row.print_oi_ratio ?? 0;
-    const dvol = row.pct_of_day_vol ?? 0;
+    const volOi = row.vol_oi_ratio ?? 0;
+    const poiEff = poi > 0 ? poi : Math.min(volOi, 10) * 0.45;
+    const dvolEff = row.pct_of_day_vol != null ? row.pct_of_day_vol : (tradeUsd >= 1_000_000 ? 22 : 0);
     const execType = row.exec_type ?? "";
-    const side = row.side ?? "";
-    const detTag = row.det_tag ?? "";
 
     const sRelTk = Math.min(2.7, pctTk * 5.4);
-    const sRaw = Math.min(2.7, Math.max(0, Math.log10(Math.max(tradeUsd, 10_000) / 25_000) * 1.35));
-    const sPoi = Math.min(2.3, Math.sqrt(Math.max(poi, 0)) * 1.2);
-    const sDvol = Math.min(0.9, dvol / 44.4);
-    const sExec =
-      (execType === "SWEEP" ? 0.9 : execType === "BLOCK" ? 0.3 : 0) +
-      (side === "ASK" || side === "BID" ? 0.5 : 0);
-    const hedgePen = detTag === "ETF_PUT_HEDGE?" ? -1.5 : 0;
+    const sRaw = Math.min(2.7, Math.max(0, Math.log10(Math.max(tradeUsd, 10_000) / 25_000) * 1.18));
+    const sPoi = Math.min(2.3, Math.sqrt(Math.max(poiEff, 0)) * 1.2);
+    const sDvol = Math.min(0.9, dvolEff / 44.4);
+    const execBase = execType === "SWEEP" ? 0.9 : tradeUsd >= 750_000 ? 0.7 : 0.35;
+    const sExec = execBase + (side === "ASK" || side === "BID" ? 0.5 : 0);
+    const hedgePen = detTag === "ETF_PUT_HEDGE?" && tradeUsd < 1_000_000 ? -0.4 : 0;
     whaleScore = Math.round(Math.min(10, Math.max(0, sRelTk + sRaw + sPoi + sDvol + sExec + hedgePen)) * 10) / 10;
   }
 
-  const detTag = row.det_tag ?? "";
   const alarm =
     row.unusual_alarm != null
       ? row.unusual_alarm
-      : whaleScore >= 6.5 &&
+      : whaleScore >= 6.3 &&
         detTag !== "ETF_PUT_HEDGE?" &&
         detTag !== "CALL_SOLD_AT_BID" &&
-        detTag !== "PUT_SOLD_AT_BID" &&
         detTag !== "MULTI_LEG";
 
   return { whaleScore, pctTk, alarm, tradeUsd };
@@ -627,7 +637,7 @@ export function FlowBoard({ initialData, dates, selectedDate }: FlowBoardProps) 
               Whale Prints Tape ({filteredAndSortedRows.length} shown)
             </span>
             <span className="font-mono text-[11px] text-dim">
-              Yellow outline = Unusual Alarm (W ≥ 6.5 directional print)
+              Yellow outline = Unusual Alarm (W ≥ 6.3 directional call/put)
             </span>
           </div>
           <span className="font-mono text-[11px] text-dim">

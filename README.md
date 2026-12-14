@@ -78,7 +78,7 @@ To keep free-tier LLM and Tavily usage minimal, two dedicated AWS Lambda scraper
    - Merges and deduplicates runs across the day into S3 right ahead of both Fed & Confluence bot windows.
 2. **`flow-scraper`** (every 15 min across `09:00–16:45 ET` Mon–Fri, deployed locally):
    - Scans the liquid equity/ETF universe for unusual options contracts (`≤ 5%` ITM, `Vol/OI ≥ 2.0x`), extracting individual single-leg `SWEEP`/`BLOCK` prints (`0–7d` and `7–60d`), excluding multi-leg spreads from directional scoring
-   - Ranks every print using a normalized **Composite Whale Score (`0–10`)** weighting relative `tkPrem%` (% of ticker daily option $), `print/OI`, `dayVol%`, execution urgency (`SWEEP`/`ASK`), and raw `$`, flagging high-conviction directional triggers with **`unusual_alarm`** (`W ≥ 6.5`)
+   - Ranks every print using a normalized **Composite Whale Score (`0–10`)** weighting relative `tkPrem%` (% of ticker daily option $), `print/OI`, `dayVol%`, execution urgency (`SWEEP`/`ASK`), and raw `$`, flagging high-conviction directional triggers symmetrically across calls and puts with **`unusual_alarm`** (`W ≥ 6.3`)
    - Enriches with full-chain put/call ratios, `IV30`, `NetGEX`, Call/Put Walls, `[ASK]/[BID]/[MID]` lean, market-wide ratios, and short sale volume %, writing to S3 and Azure Cosmos DB (`FlowSignals`) for `/api/flow`.
 
 ---
