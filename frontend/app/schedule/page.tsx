@@ -6,10 +6,10 @@ import { botColorFor } from "@/lib/types";
 // ── Types ────────────────────────────────────────────────────────────────────
 
 type Cloud = "aws" | "azure";
-type Session = "open" | "close" | "scraper";
+type Session = "open" | "mid" | "close" | "scraper";
 
 interface BotSession {
-  session: "open" | "close";
+  session: "open" | "mid" | "close";
   /** UTC time, e.g. "15:20" */
   utcTime: string;
   /** ET time, e.g. "11:20 AM" */
@@ -192,6 +192,22 @@ const BOTS: BotDef[] = [
     color: botColorFor("flow_qwen"),
   },
   {
+    id: "flow_short_gptoss",
+    displayName: "Short-DTE GPT-OSS",
+    strategy: "Short-DTE Flow (0-7d)",
+    strategyGroup: "Flow",
+    model: "GPT-OSS 120B",
+    provider: "Groq + Tavily",
+    cloud: "aws",
+    sessions: [
+      { session: "open", utcTime: etToUtc(9, 40), etTime: "9:40 AM" },
+      { session: "mid", utcTime: etToUtc(12, 48), etTime: "12:48 PM" },
+      { session: "close", utcTime: etToUtc(15, 50), etTime: "3:50 PM" },
+    ],
+    offsetReason: "Solo 3×/day (no TPM overlap)",
+    color: botColorFor("flow_short_gptoss"),
+  },
+  {
     id: "conf_gemini",
     displayName: "Conf Gemini",
     strategy: "Confluence",
@@ -247,10 +263,15 @@ const SCRAPERS: ScraperDef[] = [
     displayName: "Fed Scraper",
     cloud: "aws",
     session: "scraper",
-    utcTimes: [6, 8, 10, 12, 14].map((h) => etToUtc(h, 50)),
-    etTimes: ["6:50 AM", "8:50 AM", "10:50 AM", "12:50 PM", "2:50 PM"],
+    utcTimes: [
+      etToUtc(6, 50),
+      etToUtc(9, 50),
+      etToUtc(12, 50),
+      etToUtc(15, 20),
+    ],
+    etTimes: ["6:50 AM", "9:50 AM (T-10m)", "12:50 PM", "3:20 PM (T-10m)"],
     color: "#facc15",
-    description: "Scrapes Fed speeches, FOMC minutes & testimonies every 2h",
+    description: "Scrapes Fed speeches, FOMC releases & live remarks — firing 10m before both Open (10:00) & Close (3:30) Fed/Conf bot windows",
   },
   {
     id: "flow_scraper",
@@ -260,7 +281,7 @@ const SCRAPERS: ScraperDef[] = [
     utcTimes: [`${etToUtc(9, 0)}–${etToUtc(16, 45)} (15m)`],
     etTimes: ["9:00 AM–4:45 PM (15m)"],
     color: "#22d3ee",
-    description: "Scans options sweeps, unusual prints & market put/call ratios every 15m",
+    description: "Scores unusual single-leg Whale Prints (0-10), Unusual Alarms (W >= 6.5), NetGEX & Call/Put Walls every 15m",
   },
 ];
 
@@ -297,6 +318,12 @@ function SessionPill({ session }: { session: Session }) {
     return (
       <span className="font-mono text-[9px] px-1.5 py-0.5 rounded border border-sky-500/30 text-sky-400 bg-sky-500/10 uppercase tracking-wider">
         Open
+      </span>
+    );
+  if (session === "mid")
+    return (
+      <span className="font-mono text-[9px] px-1.5 py-0.5 rounded border border-emerald-500/30 text-emerald-400 bg-emerald-500/10 uppercase tracking-wider">
+        Midday
       </span>
     );
   if (session === "close")
@@ -350,7 +377,7 @@ function TimelineRow({ bot, index }: { bot: BotDef; index: number }) {
   const rightLabel =
     bot.sessions.length === 1
       ? `${bot.sessions[0].etTime} ET`
-      : `×2 · ${bot.sessions.map((s) => s.etTime.replace(" AM", "a").replace(" PM", "p")).join(" / ")}`;
+      : `×${bot.sessions.length} · ${bot.sessions.map((s) => s.etTime.replace(" AM", "a").replace(" PM", "p")).join(" / ")}`;
 
   return (
     <motion.div
@@ -562,19 +589,35 @@ export default function SchedulePage() {
             </div>
             <div className="relative flex-1 h-5">
               <div className="absolute inset-y-[9px] inset-x-0 h-px bg-border-hi" />
-              {sc.utcTimes.map((t, ti) => (
-                <div
-                  key={t}
-                  className="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-2 h-2 rounded-sm border border-bg"
-                  style={{
-                    left: `${timelinePct(t)}%`,
-                    backgroundColor: sc.color,
-                    boxShadow: `0 0 6px ${sc.color}60`,
-                    opacity: 0.7 + ti * 0.06,
-                  }}
-                  title={`${sc.displayName} — ${t} UTC / ${sc.etTimes[ti]} ET`}
-                />
-              ))}
+              {sc.utcTimes.map((t, ti) => {
+                const pct = t.includes("–") ? NaN : timelinePct(t);
+                if (Number.isNaN(pct)) return null;
+                return (
+                  <div
+                    key={t}
+                    className="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-2 h-2 rounded-sm border border-bg"
+                    style={{
+                      left: `${pct}%`,
+                      backgroundColor: sc.color,
+                      boxShadow: `0 0 6px ${sc.color}60`,
+                      opacity: 0.7 + ti * 0.06,
+                    }}
+                    title={`${sc.displayName} — ${t} UTC / ${sc.etTimes[ti]} ET`}
+                  />
+                );
+              })}
+              {sc.id === "flow_scraper" &&
+                [9, 10, 11, 12, 13, 14, 15, 16].map((h) => {
+                  const tUtc = etToUtc(h, 0);
+                  return (
+                    <div
+                      key={tUtc}
+                      className="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-1.5 h-1.5 rounded-sm border border-bg opacity-70"
+                      style={{ left: `${timelinePct(tUtc)}%`, backgroundColor: sc.color }}
+                      title={`Flow Scraper hourly marker — ${h}:00–${h}:45 ET (every 15m)`}
+                    />
+                  );
+                })}
             </div>
             <div className="w-[110px] flex-shrink-0 text-right">
               <span className="font-mono text-[9px] text-dim">×{sc.utcTimes.length} / day</span>
@@ -635,7 +678,7 @@ export default function SchedulePage() {
           </div>
           <div>
             <p className="font-mono text-[9px] text-orange-400 uppercase tracking-widest mb-1">AWS Lambda + EventBridge</p>
-            <p>Each AWS bot runs twice daily (Mon–Fri) via independent EventBridge Scheduler rules: morning open at 15:20+ UTC (10:20 AM EST / 11:20 AM EDT) and market close at 19:30+ UTC. Gemini bots are staggered (+0 / +6 / +12 min) and Groq confluence bots (+2 min) to avoid quota collisions. Flow Scraper runs at :15 past 14, 15, 17, 19 UTC right ahead of both sessions.</p>
+            <p>All AWS schedules use DST-aware <code className="font-mono bg-surface-hi px-1 rounded text-xs">America/New_York</code> rules: standard Fed/Flow/Confluence bots run at 10:00+ AM and 3:30+ PM ET (Gemini +0/+6/+12m, Groq conf +2m), while <code className="font-mono bg-surface-hi px-1 rounded text-xs">flow_short_gptoss</code> runs solo 3×/day (9:40 AM, 12:48 PM, 3:50 PM ET). Fed Scraper fires 10m ahead of both main bot windows (9:50 AM &amp; 3:20 PM ET).</p>
           </div>
           <div>
             <p className="font-mono text-[9px] text-purple-400 uppercase tracking-widest mb-1">Analysis Report</p>
@@ -700,7 +743,7 @@ function BotScheduleCard({ bot, index }: { bot: BotDef; index: number }) {
           </div>
         </div>
       ) : (
-        <div className="mt-3 grid grid-cols-2 gap-2">
+        <div className={`mt-3 grid gap-2 ${bot.sessions.length >= 3 ? "grid-cols-3" : "grid-cols-2"}`}>
           {bot.sessions.map((s) => (
             <div key={s.session} className="bg-surface rounded-md px-3 py-2 border border-border">
               <div className="flex items-center justify-between mb-0.5">

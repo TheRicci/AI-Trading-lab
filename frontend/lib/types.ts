@@ -135,6 +135,9 @@ export interface FlowSpikeItem {
   trade_price?: number;
   pct_of_day_vol?: number;
   print_oi_ratio?: number;
+  pct_ticker_prem?: number;
+  whale_score?: number;
+  unusual_alarm?: boolean;
   det_tag?: string;
   ai_intent?: "DIR_BULL" | "DIR_BEAR" | "LIKELY_HEDGE" | "OVERWRITE" | string;
   ai_note?: string;
@@ -218,11 +221,12 @@ export const BOT_SPECIFIC_COLORS: Record<string, string> = {
   close_qwen:   "#f43f5e", // rose
   fed_gemini:   "#facc15", // yellow
   fed_gptoss:   "#fb923c", // orange
-  flow_gemini:  "#22d3ee", // cyan
-  flow_qwen:    "#10b981", // emerald
-  conf_gemini:  "#e879f9", // fuchsia
-  conf_gptoss:  "#a3e635", // lime
-  conf_qwen:    "#f472b6", // pink
+  flow_gemini:       "#22d3ee", // cyan
+  flow_qwen:         "#10b981", // emerald
+  flow_short_gptoss: "#facc15", // yellow
+  conf_gemini:       "#e879f9", // fuchsia
+  conf_gptoss:       "#a3e635", // lime
+  conf_qwen:         "#f472b6", // pink
 };
 
 /** A stable color per bot, independent of its model provider. */
@@ -242,11 +246,12 @@ const BOT_DISPLAY_NAMES: Record<string, string> = {
   close_qwen:   "Close Qwen",
   fed_gemini:   "Fed Gemini",
   fed_gptoss:   "Fed GPT-OSS",
-  flow_gemini:  "Flow Gemini",
-  flow_qwen:    "Flow Qwen",
-  conf_gemini:  "Conf Gemini",
-  conf_gptoss:  "Conf GPT-OSS",
-  conf_qwen:    "Conf Qwen",
+  flow_gemini:       "Flow Gemini",
+  flow_qwen:         "Flow Qwen",
+  flow_short_gptoss: "Short-DTE GPT-OSS",
+  conf_gemini:       "Conf Gemini",
+  conf_gptoss:       "Conf GPT-OSS",
+  conf_qwen:         "Conf Qwen",
 };
 
 /** Format clean display name for all bots. */
@@ -358,6 +363,7 @@ export function strategyFromBotName(name: string): string {
   if (name.startsWith("close_")) return "Close Strategy";
   if (name.startsWith("open_"))  return "General";
   if (name.startsWith("fed_"))   return "Fed Sentiment";
+  if (name === "flow_short_gptoss") return "Short-DTE Flow (0-7d)";
   if (name.startsWith("flow_"))  return "Options Flow";
   if (name.startsWith("conf_"))  return "Confluence";
   return "General";

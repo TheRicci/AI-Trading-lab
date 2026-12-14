@@ -18,7 +18,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
       <body>
         {/* ── Header ─────────────────────────────────────────────────────── */}
         <header className="border-b border-border bg-surface">
-          <div className="mx-auto max-w-[1300px] px-6">
+          <div className="mx-auto max-w-[1460px] px-6">
 
             {/* Top bar: logo + status */}
             <div className="flex items-center justify-between py-4">
@@ -37,11 +37,11 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
 
               {/* Right: thin meta info */}
               <div className="hidden sm:flex items-center gap-4 font-mono text-[10px] text-dim tracking-widest">
-                <span>13 BOTS</span>
+                <span>14 BOTS</span>
                 <span className="text-border">|</span>
                 <span>AWS + AZURE</span>
                 <span className="text-border">|</span>
-                <span>3 STRATEGIES</span>
+                <span>4 STRATEGIES</span>
               </div>
             </div>
 
@@ -51,7 +51,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
         </header>
 
         {/* ── Content ────────────────────────────────────────────────────── */}
-        <main className="mx-auto max-w-[1300px] px-6 py-8">
+        <main className="mx-auto max-w-[1460px] px-6 py-8">
           <TradingFloorProvider>{children}</TradingFloorProvider>
         </main>
       </body>

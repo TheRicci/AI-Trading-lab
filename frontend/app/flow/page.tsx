@@ -15,7 +15,7 @@ export default async function FlowPage({
     const data = await getFlowSignal(selectedDate ?? undefined);
 
     return (
-      <div className="mx-auto max-w-6xl">
+      <div className="w-full">
         <FlowBoard initialData={data} dates={dates} selectedDate={selectedDate} />
       </div>
     );

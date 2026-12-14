@@ -22,6 +22,7 @@ function formatTradeTimestamp(iso: string): string {
 
 function triggerLabel(trigger: string): string {
   if (trigger === "session-open")  return "at open";
+  if (trigger === "session-mid")   return "midday";
   if (trigger === "session-close") return "before close";
   return trigger;
 }
