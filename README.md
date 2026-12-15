@@ -63,7 +63,7 @@ Every bot starts with **$100,000** simulated cash, can go **long, short, or flat
 | `flow_short_gptoss` | `9:40 AM` · `12:48 PM` · `3:50 PM` | Groq (`openai/gpt-oss-120b`) | Short-DTE (`0–7d`) tactical flow & weekly gamma/wall momentum (3×/day) |
 | `conf_gemini` | `10:12 AM` · `3:42 PM` | Gemini (`gemini-3.8-flash`) | High-conviction confluence (forward Fed surprise + directional whale flow) |
 | `conf_gptoss` | `10:02 AM` · `3:32 PM` | Groq (`openai/gpt-oss-120b`) | High-conviction confluence (forward Fed surprise + directional whale flow) |
-| `conf_qwen` | `10:02 AM` · `3:32 PM` | Groq (`qwen/qwen3.8-27b`) | High-conviction confluence (forward Fed surprise + directional whale flow) |
+| `conf_qwen` | `10:06 AM` · `3:36 PM` | Groq (`qwen/qwen3.8-27b`) | High-conviction confluence (forward Fed surprise + directional whale flow) |
 
 ---
 

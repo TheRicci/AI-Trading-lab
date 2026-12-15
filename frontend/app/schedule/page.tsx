@@ -232,11 +232,11 @@ const BOTS: BotDef[] = [
     provider: "Groq + Tavily",
     cloud: "aws",
     sessions: [
-      { session: "open", utcTime: etToUtc(10, 2), etTime: "10:02 AM" },
-      { session: "close", utcTime: etToUtc(15, 32), etTime: "3:32 PM" },
+      { session: "open", utcTime: etToUtc(10, 6), etTime: "10:06 AM" },
+      { session: "close", utcTime: etToUtc(15, 36), etTime: "3:36 PM" },
     ],
-    offsetMinutes: 2,
-    offsetReason: "Groq stagger",
+    offsetMinutes: 6,
+    offsetReason: "Groq Qwen stagger (6m)",
     color: botColorFor("conf_gptoss"),
   },
   {
@@ -248,11 +248,11 @@ const BOTS: BotDef[] = [
     provider: "Groq + Tavily",
     cloud: "aws",
     sessions: [
-      { session: "open", utcTime: etToUtc(10, 2), etTime: "10:02 AM" },
-      { session: "close", utcTime: etToUtc(15, 32), etTime: "3:32 PM" },
+      { session: "open", utcTime: etToUtc(10, 6), etTime: "10:06 AM" },
+      { session: "close", utcTime: etToUtc(15, 36), etTime: "3:36 PM" },
     ],
-    offsetMinutes: 2,
-    offsetReason: "Groq stagger",
+    offsetMinutes: 6,
+    offsetReason: "Groq Qwen stagger (6m)",
     color: botColorFor("conf_qwen"),
   },
 ];

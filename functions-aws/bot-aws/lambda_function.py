@@ -37,6 +37,7 @@ _LAST_USED_MODEL = BOT_LLM_MODEL
 
 FINNHUB_API_KEY = os.environ.get("FINNHUB_API_KEY")
 GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY")
+GEMINI_BACKUP_API_KEY = os.environ.get("GEMINI_BACKUP_API_KEY")
 GROQ_API_KEY = os.environ.get("GROQ_API_KEY")
 CURRENT_TAVILY_KEY = (
     os.environ.get("TAVILY_API_KEY")
@@ -381,16 +382,19 @@ def search_tavily(query):
 
 def call_gemini(prompt):
     global _LAST_USED_MODEL
-    key = (GEMINI_API_KEY or "").strip().strip('"').strip("'")
+    primary_key = (GEMINI_API_KEY or "").strip().strip('"').strip("'")
+    backup_key = (GEMINI_BACKUP_API_KEY or "").strip().strip('"').strip("'")
+    candidate_keys = [k for k in dict.fromkeys([primary_key, backup_key]) if k]
+    if not candidate_keys:
+        raise RuntimeError("GEMINI_API_KEY is not configured.")
     primary_model = (BOT_LLM_MODEL or "gemini-3.8-flash").strip().strip('"').strip("'")
 
-    # Same-tier fallback chain (full flash models only — excludes tiny flash-lite
-    # models to preserve decision/JSON consistency across sessions).
-    # Each model gets up to 4 attempts with 10s->20s->40s backoff on 503/429.
+    # Full-flash fallback chain only (no tiny flash-lite models) + optional backup API key rotation.
     _GEMINI_FALLBACKS = [
         "gemini-3.8-flash",
-        "gemini-3.6-flash",
+        "gemini-2.5-flash",
         "gemini-3.5-flash",
+        "gemini-3.6-flash",
     ]
     candidate_models = [primary_model]
     for alt in _GEMINI_FALLBACKS:
@@ -420,75 +424,74 @@ def call_gemini(prompt):
         },
     ]}]
 
-    for model_idx, model in enumerate(candidate_models):
-        url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={key}"
-        contents = [{"role": "user", "parts": [{
-            "text": prompt + "\n\nUse web_search calls to gather live context only when needed. "
-                    "Minimize the number of searches: do as few as you need, then produce your final JSON decision."
-        }]}]
+    for key_idx, key in enumerate(candidate_keys):
+        for model_idx, model in enumerate(candidate_models):
+            url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={key}"
+            contents = [{"role": "user", "parts": [{
+                "text": prompt + "\n\nUse web_search calls to gather live context only when needed. "
+                        "Minimize the number of searches: do as few as you need, then produce your final JSON decision."
+            }]}]
 
-        try:
-            for turn in range(2):
-                body = {"contents": contents, "tools": tools,
-                        "generationConfig": {"temperature": 0.7}}
-                response = post_with_retry(url, json_body=body, timeout=60)
-                if not response.ok:
-                    logger.warning(f"[{BOT_NAME}] Gemini error ({response.status_code}) on '{model}': {response.text[:200]}")
-                    if response.status_code in (429, 503):
-                        # Quota exhausted — try next lighter model in the fallback chain.
-                        # No point retrying same model; quota window won't reset mid-run.
-                        logger.warning(f"[{BOT_NAME}] Quota hit on '{model}', trying next fallback model...")
-                        break  # break inner turn loop → outer for-loop advances model_idx
-                    response.raise_for_status()
+            try:
+                for turn in range(2):
+                    body = {"contents": contents, "tools": tools,
+                            "generationConfig": {"temperature": 0.7}}
+                    response = post_with_retry(url, json_body=body, timeout=60)
+                    if not response.ok:
+                        logger.warning(f"[{BOT_NAME}] Gemini error ({response.status_code}) on key#{key_idx+1} '{model}': {response.text[:200]}")
+                        if response.status_code in (404, 429, 503):
+                            logger.warning(f"[{BOT_NAME}] Switching off '{model}' on key#{key_idx+1}...")
+                            break
+                        response.raise_for_status()
 
-                data = response.json()
-                candidates = data.get("candidates") or []
-                if not candidates:
-                    break
-                parts = (candidates[0].get("content") or {}).get("parts") or []
-
-                calls = [pt for pt in parts if "functionCall" in pt]
-                if calls:
-                    contents.append({"role": "model", "parts": [dict(c) for c in calls]})
-                    for call in calls:
-                        fc = call["functionCall"]
-                        name = fc.get("name", "")
-                        args = fc.get("args") or {}
-                        result_str = _run_tool(name, args)
-                        contents.append({"role": "user", "parts": [{
-                            "functionResponse": {"name": name, "response": {"result": result_str}}
-                        }]})
-                    continue
-
-                texts = [pt.get("text", "") for pt in parts if "text" in pt]
-                if texts:
-                    _LAST_USED_MODEL = model
-                    return "\n".join(t.strip() for t in texts if t.strip())
-
-            if response.ok:
-                last = {
-                    "contents": contents + [{"role": "user", "parts": [{
-                        "text": "Produce your final JSON decision now without further searching."
-                    }]}],
-                    "generationConfig": {"temperature": 0.7},
-                }
-                final_resp = post_with_retry(url, json_body=last, timeout=60)
-                if final_resp.ok:
-                    data = final_resp.json()
+                    data = response.json()
                     candidates = data.get("candidates") or []
-                    if candidates:
-                        parts = (candidates[0].get("content") or {}).get("parts") or []
-                        texts = [p.get("text", "") for p in parts if "text" in p]
-                        if texts:
-                            _LAST_USED_MODEL = model
-                            return "\n".join(t.strip() for t in texts if t.strip())
-        except Exception as e:
-            if model_idx < len(candidate_models) - 1:
-                logger.warning(f"[{BOT_NAME}] Model {model} failed ({e}), falling back...")
-                continue
-            raise
+                    if not candidates:
+                        break
+                    parts = (candidates[0].get("content") or {}).get("parts") or []
 
-    raise RuntimeError(f"Gemini could not obtain final decision from any model: {candidate_models}")
+                    calls = [pt for pt in parts if "functionCall" in pt]
+                    if calls:
+                        contents.append({"role": "model", "parts": [dict(c) for c in calls]})
+                        for call in calls:
+                            fc = call["functionCall"]
+                            name = fc.get("name", "")
+                            args = fc.get("args") or {}
+                            result_str = _run_tool(name, args)
+                            contents.append({"role": "user", "parts": [{
+                                "functionResponse": {"name": name, "response": {"result": result_str}}
+                            }]})
+                        continue
+
+                    texts = [pt.get("text", "") for pt in parts if "text" in pt]
+                    if texts:
+                        _LAST_USED_MODEL = model
+                        return "\n".join(t.strip() for t in texts if t.strip())
+
+                if response.ok:
+                    last = {
+                        "contents": contents + [{"role": "user", "parts": [{
+                            "text": "Produce your final JSON decision now without further searching."
+                        }]}],
+                        "generationConfig": {"temperature": 0.7},
+                    }
+                    final_resp = post_with_retry(url, json_body=last, timeout=60)
+                    if final_resp.ok:
+                        data = final_resp.json()
+                        candidates = data.get("candidates") or []
+                        if candidates:
+                            parts = (candidates[0].get("content") or {}).get("parts") or []
+                            texts = [p.get("text", "") for p in parts if "text" in p]
+                            if texts:
+                                _LAST_USED_MODEL = model
+                                return "\n".join(t.strip() for t in texts if t.strip())
+            except Exception as e:
+                if model_idx < len(candidate_models) - 1 or key_idx < len(candidate_keys) - 1:
+                    logger.warning(f"[{BOT_NAME}] key#{key_idx+1} {model} failed ({e}), falling back...")
+                    continue
+                raise
+
+    raise RuntimeError(f"Gemini could not obtain final decision from any key/model: {candidate_models}")
 
 
 def _extract_text_tool_calls(text):
@@ -1700,25 +1703,37 @@ Example:
         )
         logger.info(f"[{BOT_NAME}] Compacted Turn 1 snapshot (omitted inline entryReasoning, prompt chars={len(prompt)})")
 
-    text = call_llm(prompt).strip()
-
-    md_match = re.search(r"```(?:json)?\s*(\[.*?\]|\{.*?\})\s*```", text, re.DOTALL | re.IGNORECASE)
-    if md_match:
-        text_to_parse = md_match.group(1)
-    else:
-        start_idx = text.find('[')
-        end_idx = text.rfind(']')
-        if start_idx != -1 and end_idx != -1 and end_idx > start_idx:
-            text_to_parse = text[start_idx:end_idx+1]
+    def _parse_json_decisions(raw):
+        md_match = re.search(r"```(?:json)?\s*(\[.*?\]|\{.*?\})\s*```", raw, re.DOTALL | re.IGNORECASE)
+        if md_match:
+            text_to_parse = md_match.group(1)
         else:
-            text_to_parse = text
-
-    try:
+            start_idx = raw.find('[')
+            end_idx = raw.rfind(']')
+            if start_idx != -1 and end_idx != -1 and end_idx > start_idx:
+                text_to_parse = raw[start_idx:end_idx+1]
+            else:
+                text_to_parse = raw
         data = json.loads(text_to_parse)
         items = data if isinstance(data, list) else [data]
         return [d for d in items if isinstance(d, dict) and ("ticker" in d or "position" in d)]
+
+    text = call_llm(prompt).strip()
+    try:
+        return _parse_json_decisions(text)
     except json.JSONDecodeError:
-        raise ValueError(f"Could not parse JSON from LLM: {text}")
+        logger.warning(f"[{BOT_NAME}] Prose/invalid JSON returned; attempting 1 JSON-repair call...")
+        repair_prompt = (
+            "Convert ONLY your final trading decisions from the analysis below into a valid JSON array "
+            "starting with [ and ending with ]. If no trades should execute (hold/idle), return []. "
+            "Output ONLY the JSON array with no prose.\n\n"
+            + text[:2500]
+        )
+        repaired = call_llm(repair_prompt).strip()
+        try:
+            return _parse_json_decisions(repaired)
+        except json.JSONDecodeError:
+            raise ValueError(f"Could not parse JSON from LLM: {text}")
 
 
 def decide_and_trade(session):

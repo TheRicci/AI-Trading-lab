@@ -30,6 +30,7 @@ resource "aws_lambda_function" "bot" {
       BOT_LLM_PROVIDER        = each.value.llm_provider
       BOT_LLM_MODEL           = each.value.llm_model
       GEMINI_API_KEY           = var.gemini_api_key
+      GEMINI_BACKUP_API_KEY    = var.gemini_backup_api_key
       GROQ_API_KEY             = var.groq_api_key
       FINNHUB_API_KEY          = var.finnhub_api_key
       TAVILY_OPEN_API_KEY      = var.tavily_open_api_key

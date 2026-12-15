@@ -5,9 +5,16 @@ variable "aws_region" {
 }
 
 variable "gemini_api_key" {
-  description = "Gemini API key — SEPARATE from Azure's key (create a new GCP project at ai.google.dev)"
+  description = "Primary Gemini API key (grandfathered GCP project supporting 2.5-flash + 3.x-flash recommended)"
   type        = string
   sensitive   = true
+}
+
+variable "gemini_backup_api_key" {
+  description = "Optional secondary Gemini API key from a separate GCP project for automatic 429/503 failover"
+  type        = string
+  sensitive   = true
+  default     = ""
 }
 
 variable "groq_api_key" {
@@ -288,7 +295,7 @@ variable "bots" {
       llm_provider             = "groq_tavily"
       llm_model                = "qwen/qwen3.8-27b"
       allowed_sessions         = ["open", "close"]
-      schedule_offset_minutes  = 2  # conf_qwen fires at 10:02 / 15:32 ET (2 min after flow_qwen)
+      schedule_offset_minutes  = 6  # conf_qwen fires at 10:06 / 15:36 ET (6 min after flow_qwen & Azure close_qwen)
     }
   }
 }
