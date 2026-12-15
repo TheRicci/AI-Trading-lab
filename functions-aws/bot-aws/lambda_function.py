@@ -389,12 +389,12 @@ def call_gemini(prompt):
         raise RuntimeError("GEMINI_API_KEY is not configured.")
     primary_model = (BOT_LLM_MODEL or "gemini-3.8-flash").strip().strip('"').strip("'")
 
-    # Full-flash fallback chain only (no tiny flash-lite models) + optional backup API key rotation.
+    # Full-flash fallback chain strictly top-to-bottom (never downgrade ahead of newer models).
     _GEMINI_FALLBACKS = [
         "gemini-3.8-flash",
-        "gemini-2.5-flash",
-        "gemini-3.5-flash",
         "gemini-3.6-flash",
+        "gemini-3.5-flash",
+        "gemini-2.5-flash",
     ]
     candidate_models = [primary_model]
     for alt in _GEMINI_FALLBACKS:
@@ -424,8 +424,13 @@ def call_gemini(prompt):
         },
     ]}]
 
-    for key_idx, key in enumerate(candidate_keys):
-        for model_idx, model in enumerate(candidate_models):
+    # Model-first, key-second: exhaust all keys on the top model before stepping down.
+    for model_idx, model in enumerate(candidate_models):
+        for key_idx, key in enumerate(candidate_keys):
+            has_more = (model_idx < len(candidate_models) - 1) or (key_idx < len(candidate_keys) - 1)
+            # Fail over faster while backup keys/models remain so we never blow Lambda's timeout.
+            req_retries = 2 if has_more else 4
+            req_timeout = 40 if has_more else 60
             url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={key}"
             contents = [{"role": "user", "parts": [{
                 "text": prompt + "\n\nUse web_search calls to gather live context only when needed. "
@@ -433,14 +438,15 @@ def call_gemini(prompt):
             }]}]
 
             try:
+                response = None
                 for turn in range(2):
                     body = {"contents": contents, "tools": tools,
                             "generationConfig": {"temperature": 0.7}}
-                    response = post_with_retry(url, json_body=body, timeout=60)
+                    response = post_with_retry(url, json_body=body, timeout=req_timeout, max_retries=req_retries)
                     if not response.ok:
-                        logger.warning(f"[{BOT_NAME}] Gemini error ({response.status_code}) on key#{key_idx+1} '{model}': {response.text[:200]}")
+                        logger.warning(f"[{BOT_NAME}] Gemini error ({response.status_code}) on '{model}' key#{key_idx+1}: {response.text[:200]}")
                         if response.status_code in (404, 429, 503):
-                            logger.warning(f"[{BOT_NAME}] Switching off '{model}' on key#{key_idx+1}...")
+                            logger.warning(f"[{BOT_NAME}] Switching off '{model}' key#{key_idx+1}...")
                             break
                         response.raise_for_status()
 
@@ -468,14 +474,14 @@ def call_gemini(prompt):
                         _LAST_USED_MODEL = model
                         return "\n".join(t.strip() for t in texts if t.strip())
 
-                if response.ok:
+                if response is not None and response.ok:
                     last = {
                         "contents": contents + [{"role": "user", "parts": [{
                             "text": "Produce your final JSON decision now without further searching."
                         }]}],
                         "generationConfig": {"temperature": 0.7},
                     }
-                    final_resp = post_with_retry(url, json_body=last, timeout=60)
+                    final_resp = post_with_retry(url, json_body=last, timeout=req_timeout, max_retries=req_retries)
                     if final_resp.ok:
                         data = final_resp.json()
                         candidates = data.get("candidates") or []
@@ -485,13 +491,15 @@ def call_gemini(prompt):
                             if texts:
                                 _LAST_USED_MODEL = model
                                 return "\n".join(t.strip() for t in texts if t.strip())
+                    else:
+                        logger.warning(f"[{BOT_NAME}] Gemini final-turn error ({final_resp.status_code}) on '{model}' key#{key_idx+1}: {final_resp.text[:200]}")
             except Exception as e:
-                if model_idx < len(candidate_models) - 1 or key_idx < len(candidate_keys) - 1:
-                    logger.warning(f"[{BOT_NAME}] key#{key_idx+1} {model} failed ({e}), falling back...")
+                if has_more:
+                    logger.warning(f"[{BOT_NAME}] {model} key#{key_idx+1} failed ({e}), falling back...")
                     continue
                 raise
 
-    raise RuntimeError(f"Gemini could not obtain final decision from any key/model: {candidate_models}")
+    raise RuntimeError(f"Gemini could not obtain final decision from any model/key: {candidate_models}")
 
 
 def _extract_text_tool_calls(text):
