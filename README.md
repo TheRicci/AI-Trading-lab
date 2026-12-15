@@ -45,10 +45,10 @@ Every bot starts with **$100,000** simulated cash, can go **long, short, or flat
 
 | Bot | Session (ET) | Provider / Model | Strategy |
 | :--- | :--- | :--- | :--- |
-| `open_gemini` | Open (`10:00 AM`) | Gemini (`gemini-2.5-flash`) | Autonomous open-ended trader |
+| `open_gemini` | Open (`10:00 AM`) | Gemini (`gemini-3.8-flash`) | Autonomous open-ended trader |
 | `open_gptoss` | Open (`10:00 AM`) | Groq (`openai/gpt-oss-120b`) | Autonomous open-ended trader |
 | `open_qwen` | Open (`10:00 AM`) | Groq (`qwen/qwen3.8-27b`) | Autonomous open-ended trader |
-| `close_gemini` | Close (`3:30 PM`) | Gemini (`gemini-2.5-flash`) | Post-Earnings Announcement Drift (PEAD) & EOD catalyst accumulation |
+| `close_gemini` | Close (`3:30 PM`) | Gemini (`gemini-3.8-flash`) | Post-Earnings Announcement Drift (PEAD) & EOD catalyst accumulation |
 | `close_gptoss` | Close (`3:30 PM`) | Groq (`openai/gpt-oss-120b`) | Macro regime & institutional sector rotation |
 | `close_qwen` | Close (`3:30 PM`) | Groq (`qwen/qwen3.8-27b`) | EOD panic overreaction & sentiment reversal |
 

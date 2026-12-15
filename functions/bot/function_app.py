@@ -172,11 +172,11 @@ def call_gemini(prompt: str) -> str:
     budget and a prompt hint encourage it to minimize searches so we stay inside
     the free Tavily monthly quota."""
     key = (GEMINI_API_KEY or "").strip().strip('"').strip("'")
-    primary_model = (BOT_LLM_MODEL or "gemini-2.5-flash").strip().strip('"').strip("'")
+    primary_model = (BOT_LLM_MODEL or "gemini-3.8-flash").strip().strip('"').strip("'")
 
-    # Try primary model first; if daily quota (20 RPD on 3.6-flash preview) or 503 is hit, fall back to GA flash models
+    # Try primary model first; cascade across full flash models on 404/429/503
     candidate_models = [primary_model]
-    for alt in ["gemini-2.5-flash", "gemini-2.0-flash", "gemini-1.5-flash"]:
+    for alt in ["gemini-3.8-flash", "gemini-3.5-flash", "gemini-3.6-flash", "gemini-2.5-flash"]:
         if alt not in candidate_models:
             candidate_models.append(alt)
 
@@ -221,7 +221,7 @@ def call_gemini(prompt: str) -> str:
                 response = post_with_retry(url, json=body, timeout=60)
                 if not response.ok:
                     logging.warning(f"[{BOT_NAME}] Gemini error ({response.status_code}) on '{model}': {response.text[:200]}")
-                    if response.status_code in (429, 503) and model_idx < len(candidate_models) - 1:
+                    if response.status_code in (404, 429, 503) and model_idx < len(candidate_models) - 1:
                         # Break out of turn loop to try next candidate model
                         break
                     response.raise_for_status()

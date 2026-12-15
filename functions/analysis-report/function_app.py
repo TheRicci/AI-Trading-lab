@@ -318,7 +318,7 @@ def call_gemini(model: str, prompt: str) -> str:
         response = post_with_retry(url, json=body, timeout=120)
         if not response.ok:
             logging.error(f"Gemini API error ({response.status_code}) for model '{model}': {response.text}")
-            fallback_models = ["gemini-1.5-pro", "gemini-2.5-flash", "gemini-2.0-flash"]
+            fallback_models = ["gemini-3.8-flash", "gemini-3.5-flash", "gemini-3.6-flash", "gemini-2.5-flash"]
             for fb_model in fallback_models:
                 if fb_model != model:
                     logging.info(f"Attempting fallback to '{fb_model}'...")

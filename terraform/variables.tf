@@ -73,7 +73,7 @@ variable "bots" {
       strategy_prompt  = "You are an autonomous trading agent. You can choose whatever style fits today's conditions best, including trend-following, mean reversion, catalyst/event-driven, valuation, volatility breakout, sentiment, or staying out entirely. Use web search whenever it helps you gather live market context, recent news, filings, earnings, macro events, technical levels, or other relevant metrics."
       starting_cash    = 100000
       llm_provider     = "gemini"
-      llm_model        = "gemini-2.5-flash"
+      llm_model        = "gemini-3.8-flash"
       allowed_sessions = ["open"]
     }
     open_gptoss = {
@@ -113,7 +113,7 @@ variable "bots" {
       EOT
       starting_cash    = 100000
       llm_provider     = "gemini"
-      llm_model        = "gemini-2.5-flash"
+      llm_model        = "gemini-3.8-flash"
       allowed_sessions = ["close"]
     }
     close_gptoss = {
