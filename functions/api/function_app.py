@@ -682,16 +682,16 @@ def flow_dates(req: func.HttpRequest) -> func.HttpResponse:
 
     cache_key = "resp:flow_dates"
     if not _is_fresh_requested(req):
-        hit, cached_body = _cache_get(cache_key, _ANALYSIS_TTL_SEC)
+        hit, cached_body = _cache_get(cache_key, _FLOW_TTL_SEC)
         if hit:
-            return _json_response(cached_body, max_age=120, swr=300, cache_status="HIT")
+            return _json_response(cached_body, max_age=30, swr=60, cache_status="HIT")
 
     try:
         query = "SELECT DISTINCT VALUE c.date FROM c ORDER BY c.date DESC"
         dates = list(flow_signals.query_items(query=query, enable_cross_partition_query=True))
         body = json.dumps(dates)
         _cache_set(cache_key, body)
-        return _json_response(body, max_age=120, swr=300, cache_status="MISS")
+        return _json_response(body, max_age=30, swr=60, cache_status="MISS")
     except Exception as e:
         logging.error(f"Error reading flow dates: {e}")
         return _json_response([], max_age=0, cache_status="MISS")

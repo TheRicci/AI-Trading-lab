@@ -10,13 +10,23 @@ export default async function FlowPage({
 }) {
   const { date: requestedDate } = await searchParams;
   try {
-    const dates = await getFlowDates();
-    const selectedDate = requestedDate && dates.includes(requestedDate) ? requestedDate : dates[0] ?? null;
-    const data = await getFlowSignal(selectedDate ?? undefined);
+    const isExplicitDate = Boolean(requestedDate && /^\d{4}-\d{2}-\d{2}$/.test(requestedDate));
+    const [rawDates, data] = await Promise.all([
+      getFlowDates(true),
+      getFlowSignal(isExplicitDate ? requestedDate : undefined, !isExplicitDate),
+    ]);
+    const selectedDate = (isExplicitDate ? requestedDate : data?.date) ?? rawDates[0] ?? null;
+    const dates = data?.date && !rawDates.includes(data.date) ? [data.date, ...rawDates] : rawDates;
 
     return (
       <div className="w-full">
-        <FlowBoard initialData={data} dates={dates} selectedDate={selectedDate} />
+        <FlowBoard
+          key={selectedDate ?? "latest"}
+          initialData={data}
+          dates={dates}
+          selectedDate={selectedDate}
+          isExplicitDate={isExplicitDate}
+        />
       </div>
     );
   } catch (err) {

@@ -124,7 +124,7 @@ export async function getFlowSignal(date?: string, fresh?: boolean): Promise<Flo
   }
 }
 
-export async function getFlowDates(): Promise<string[]> {
+export async function getFlowDates(fresh?: boolean): Promise<string[]> {
   if (IS_MOCK) {
     try {
       const doc = await loadMock<FlowSignalDocument>("flow.json");
@@ -133,8 +133,9 @@ export async function getFlowDates(): Promise<string[]> {
       return [];
     }
   }
+  const qs = fresh ? "?fresh=1" : "";
   try {
-    return await getJson<string[]>("/api/flow/dates", { cache: "no-store" });
+    return await getJson<string[]>(`/api/flow/dates${qs}`, { cache: "no-store" });
   } catch (error) {
     if (error instanceof ApiError && error.status === 404) return [];
     throw error;

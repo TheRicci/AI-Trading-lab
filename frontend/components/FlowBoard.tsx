@@ -1,14 +1,15 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
-import { getFlowSignal } from "@/lib/api";
+import { getFlowDates, getFlowSignal } from "@/lib/api";
 import type { FlowSignalDocument, FlowSpikeItem, FlowTickerSummary } from "@/lib/types";
 
 interface FlowBoardProps {
   initialData: FlowSignalDocument | null;
   dates: string[];
   selectedDate: string | null;
+  isExplicitDate?: boolean;
 }
 
 type TapeSortKey =
@@ -125,11 +126,20 @@ function SortIndicator({ active, dir }: { active: boolean; dir: "asc" | "desc" }
   return <span className="ml-1 text-amber">{dir === "desc" ? "▼" : "▲"}</span>;
 }
 
-export function FlowBoard({ initialData, dates, selectedDate }: FlowBoardProps) {
+export function FlowBoard({ initialData, dates, selectedDate, isExplicitDate = false }: FlowBoardProps) {
   const router = useRouter();
   const [data, setData] = useState<FlowSignalDocument | null>(initialData);
+  const [dateOptions, setDateOptions] = useState<string[]>(dates);
   const [refreshing, setRefreshing] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  useEffect(() => {
+    setData(initialData);
+  }, [initialData]);
+
+  useEffect(() => {
+    setDateOptions(dates);
+  }, [dates]);
 
   const [search, setSearch] = useState("");
   const [category, setCategory] = useState<"all" | "single_stock" | "index_etf">("all");
@@ -139,7 +149,7 @@ export function FlowBoard({ initialData, dates, selectedDate }: FlowBoardProps) 
   const [singleLegOnly, setSingleLegOnly] = useState(true);
   const [alarmsOnly, setAlarmsOnly] = useState(false);
 
-  const [tapeSort, setTapeSort] = useState<TapeSortKey>("whale_score");
+  const [tapeSort, setTapeSort] = useState<TapeSortKey>("time_ny");
   const [tapeDir, setTapeDir] = useState<"desc" | "asc">("desc");
 
   const [tickerSort, setTickerSort] = useState<TickerSortKey>("total_premium");
@@ -149,8 +159,21 @@ export function FlowBoard({ initialData, dates, selectedDate }: FlowBoardProps) 
     setRefreshing(true);
     setErrorMsg(null);
     try {
-      const fresh = await getFlowSignal(selectedDate ?? undefined, true);
-      if (fresh) setData(fresh);
+      const targetDate = isExplicitDate ? (selectedDate ?? undefined) : undefined;
+      const [freshDates, fresh] = await Promise.all([
+        getFlowDates(true).catch(() => dateOptions),
+        getFlowSignal(targetDate, true),
+      ]);
+      if (fresh) {
+        setData(fresh);
+        if (fresh.date && !freshDates.includes(fresh.date)) {
+          setDateOptions([fresh.date, ...freshDates]);
+        } else {
+          setDateOptions(freshDates);
+        }
+      } else {
+        setDateOptions(freshDates);
+      }
     } catch (e) {
       setErrorMsg(e instanceof Error ? e.message : "Failed to refresh flow data");
     } finally {
@@ -361,14 +384,21 @@ export function FlowBoard({ initialData, dates, selectedDate }: FlowBoardProps) 
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5">
-          {dates.length > 0 && (
+          {dateOptions.length > 0 && (
             <select
               aria-label="Flow session date"
-              value={selectedDate ?? data.date}
-              onChange={(e) => router.push(`/flow?date=${encodeURIComponent(e.target.value)}`)}
+              value={data.date ?? selectedDate ?? dateOptions[0]}
+              onChange={(e) => {
+                const chosen = e.target.value;
+                if (chosen === dateOptions[0]) {
+                  router.push("/flow");
+                } else {
+                  router.push(`/flow?date=${encodeURIComponent(chosen)}`);
+                }
+              }}
               className="border border-border bg-surface px-3 py-2 font-mono text-[12px] text-ink outline-none focus:border-amber"
             >
-              {dates.map((d) => (
+              {dateOptions.map((d) => (
                 <option key={d} value={d}>
                   {d}
                 </option>
@@ -598,9 +628,9 @@ export function FlowBoard({ initialData, dates, selectedDate }: FlowBoardProps) 
         <div className="flex items-center gap-1 border border-border bg-bg p-0.5 font-mono text-[12px]">
           <span className="px-2 text-[11px] uppercase text-dim">Sort:</span>
           {([
+            ["time_ny", "Latest NY"],
             ["whale_score", "Whale Score"],
             ["trade_usd", "Trade $"],
-            ["time_ny", "Latest NY"],
             ["pct_ticker_prem", "Tk %"],
             ["print_oi_ratio", "Print/OI"],
             ["vol_oi_ratio", "Vol/OI"],
@@ -715,7 +745,7 @@ export function FlowBoard({ initialData, dates, selectedDate }: FlowBoardProps) 
                   const tradePx = row.trade_price ?? row.largest_trade_price;
                   const execType = row.exec_type ?? (row.multi_leg ? "MULTI-LEG" : "BLOCK");
                   const rowCls = row._alarm
-                    ? "bg-[#facc15]/[0.05] hover:bg-[#facc15]/[0.09] [&>td]:border-y [&>td]:border-[#facc15]/85 [&>td:first-child]:border-l-[3px] [&>td:first-child]:border-l-[#facc15] [&>td:last-child]:border-r [&>td:last-child]:border-r-[#facc15]/85"
+                    ? "transition-colors hover:bg-surface-hi/55 [&>td]:border-y [&>td]:border-[#facc15]/85 [&>td:first-child]:border-l-[3px] [&>td:first-child]:border-l-[#facc15] [&>td:last-child]:border-r [&>td:last-child]:border-r-[#facc15]/85"
                     : "transition-colors hover:bg-surface-hi/55";
 
                   return (
@@ -727,7 +757,7 @@ export function FlowBoard({ initialData, dates, selectedDate }: FlowBoardProps) 
                         <span
                           className={`inline-block min-w-[44px] border px-1.5 py-0.5 text-center text-[12px] font-semibold ${
                             row._alarm
-                              ? "border-[#facc15] bg-[#facc15]/15 text-[#facc15]"
+                              ? "border-[#facc15] bg-bg text-[#facc15]"
                               : row._w >= 6.0
                               ? "border-amber/50 bg-amber-dim text-amber"
                               : "border-border bg-bg text-secondary"
@@ -805,7 +835,7 @@ export function FlowBoard({ initialData, dates, selectedDate }: FlowBoardProps) 
                       <td className="num whitespace-nowrap px-3.5 py-2.5 text-right text-ink">
                         {row._tradeUsd > 0 ? (
                           <>
-                            <span className={`font-semibold ${row._alarm ? "text-[#facc15]" : "text-amber"}`}>
+                            <span className="font-semibold text-amber">
                               {fmtUsd(row._tradeUsd)}
                             </span>
                             <span className="ml-1.5 text-[11px] text-dim">
