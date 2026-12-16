@@ -565,6 +565,19 @@ def _extract_text_tool_calls(text):
             item = ("web_search", {"query": q})
             if item not in calls:
                 calls.append(item)
+        if calls:
+            return calls
+        xml_matches = re.findall(
+            r"<\s*function\s*=\s*web_search\s*>.*?<\s*parameter\s*=\s*query\s*>(.*?)</\s*parameter\s*>",
+            text,
+            re.DOTALL | re.IGNORECASE,
+        )
+        for q in xml_matches:
+            q_clean = q.strip().strip('"').strip("'")
+            if q_clean:
+                item = ("web_search", {"query": q_clean})
+                if item not in calls:
+                    calls.append(item)
 
     return calls
 
@@ -623,13 +636,29 @@ def call_groq_with_tavily(prompt, max_turns=3):
                 "tool_choice": "auto", "temperature": 0.7}
         response = post_with_retry(url, headers=headers, json_body=body, timeout=60)
         if not response.ok:
+            err_code = ""
+            failed_gen = ""
             try:
-                err_data = response.json()
-                failed_gen = err_data.get("error", {}).get("failed_generation", "")
-                if "{" in failed_gen and "position" in failed_gen:
+                err_obj = response.json().get("error", {})
+                err_code = err_obj.get("code", "")
+                failed_gen = err_obj.get("failed_generation", "") or ""
+                if "{" in failed_gen and ("position" in failed_gen or "decisions" in failed_gen):
                     return failed_gen
             except Exception:
                 pass
+            if response.status_code == 400 and err_code == "tool_use_failed":
+                text_calls = _extract_text_tool_calls(failed_gen)
+                if text_calls:
+                    logger.warning(f"[{BOT_NAME}] Groq tool_use_failed recovered via text extraction: {text_calls}")
+                    for fn_name, fn_args in text_calls:
+                        result_str = _run_tool(fn_name, fn_args)
+                        messages.append({
+                            "role": "user",
+                            "content": f"Tool results ({fn_name}):\n{result_str}\n\nNow produce your final JSON decision without calling tools."
+                        })
+                    continue
+                logger.warning(f"[{BOT_NAME}] Groq tool_use_failed ({failed_gen[:120]}), falling back to no-tools completion.")
+                break
             logger.error(f"[{BOT_NAME}] Groq Tavily error ({response.status_code}): {response.text}")
             response.raise_for_status()
 
