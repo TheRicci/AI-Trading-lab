@@ -33,6 +33,18 @@ BOT_STRATEGY_PROMPT = os.environ.get("BOT_STRATEGY_PROMPT", "You are a trading b
 BOT_STARTING_CASH = float(os.environ.get("BOT_STARTING_CASH", "100000"))
 BOT_LLM_PROVIDER = os.environ.get("BOT_LLM_PROVIDER", "gemini")
 BOT_LLM_MODEL = os.environ.get("BOT_LLM_MODEL", "gemini-3.8-flash")
+
+
+def _env_leverage_cap(default=3.0):
+    raw = os.environ.get("MAX_LEVERAGE", str(default))
+    try:
+        val = float(raw)
+    except (TypeError, ValueError):
+        return default
+    return min(10.0, max(1.0, val))
+
+
+MAX_LEVERAGE = _env_leverage_cap()
 _LAST_USED_MODEL = BOT_LLM_MODEL
 
 FINNHUB_API_KEY = os.environ.get("FINNHUB_API_KEY")
@@ -150,6 +162,103 @@ def read_signal(signal_type):
         return json.loads(response["Body"].read().decode("utf-8"))
     except Exception:
         return None
+
+
+def _signal_age_minutes(scraped_at):
+    if not scraped_at:
+        return None
+    try:
+        dt = datetime.datetime.strptime(str(scraped_at)[:19], "%Y-%m-%dT%H:%M:%S").replace(
+            tzinfo=datetime.timezone.utc
+        )
+        return int(round((datetime.datetime.now(datetime.timezone.utc) - dt).total_seconds() / 60.0))
+    except Exception:
+        return None
+
+
+def _fallback_flow_category(r):
+    tag = r.get("det_tag") or ""
+    side = r.get("side") or ""
+    typ = (r.get("type") or "").lower()
+    if tag == "MULTI_LEG":
+        return "multi_leg"
+    if tag == "CALL_SOLD_AT_BID":
+        return "overwrite"
+    if tag == "PUT_SOLD_AT_BID":
+        return "support"
+    if tag == "ETF_PUT_HEDGE?":
+        return "hedge_or_macro"
+    if side == "ASK" and typ == "call":
+        return "directional_long"
+    if side == "ASK" and typ == "put":
+        return "directional_short"
+    return "unclear"
+
+
+def _bot_row_score(r, tf_map):
+    """Use scraper-scored values when present; otherwise approximate the same rules."""
+    if (
+        r.get("whale_score") is not None
+        and r.get("pct_ticker_prem") is not None
+        and r.get("flow_category") is not None
+    ):
+        return float(r["whale_score"]), float(r["pct_ticker_prem"]), bool(r.get("unusual_alarm"))
+    tk = r.get("ticker") or ""
+    tf = tf_map.get(tk) or {}
+    usd = float(r.get("trade_usd") or r.get("largest_trade_usd") or 0)
+    tf_total = float((tf.get("call_premium_usd") or 0) + (tf.get("put_premium_usd") or 0))
+    tk_prem = max(tf_total, usd, 1.0)
+    pct_tk = min(100.0, (usd / tk_prem) * 100.0) if usd > 0 else 0.0
+    poi = float(r.get("print_oi_ratio") or 0.0)
+    vol_oi = float(r.get("vol_oi_ratio") or 0.0)
+    poi_eff = poi if poi > 0 else min(vol_oi, 10.0) * 0.45
+    dvol = float(r.get("pct_of_day_vol") or 0.0)
+    dvol_eff = dvol if r.get("pct_of_day_vol") is not None else (22.0 if usd >= 1_000_000 else 0.0)
+    et = r.get("exec_type") or ""
+    side = r.get("side") or ""
+    typ = (r.get("type") or "").lower()
+    dtag = r.get("det_tag") or ""
+    cat = r.get("flow_category") or _fallback_flow_category(r)
+    conf = (r.get("side_confidence") or "").lower()
+    if side == "MID" or not side:
+        conf = "low"
+    elif conf not in ("high", "medium", "low"):
+        conf = "medium"
+    if side == "ASK":
+        exec_base = 0.9 if et == "SWEEP" else (0.7 if usd >= 750_000 else 0.35)
+        s_exec = exec_base + (0.5 if conf in ("high", "medium") else 0.0)
+    elif side == "BID":
+        s_exec = 0.1 if et in ("SWEEP", "BLOCK") else 0.0
+    else:
+        s_exec = 0.0
+    cat_pen = {
+        "directional_long": 0.0, "directional_short": 0.0,
+        "overwrite": -1.8, "support": -1.2, "hedge_or_macro": -1.4,
+        "vol_structure": -1.4, "unclear": -0.9, "multi_leg": -0.5,
+    }.get(cat, -0.5)
+    structured = {
+        "risk_reversal_or_synthetic_long", "risk_reversal_or_synthetic_short",
+        "call_spread_or_overwrite", "put_spread_or_hedge",
+        "long_straddle_or_strangle", "short_vol_or_overwrite", "mixed_risk_reversals",
+    }
+    struct_pen = -0.4 if (r.get("structure_guess") or "") in structured else 0.0
+    hedge_pen = -0.4 if dtag == "ETF_PUT_HEDGE?" else 0.0
+    s_rel = min(2.7, pct_tk * 5.4)
+    s_raw = min(2.7, max(0.0, math.log10(max(usd, 10_000.0) / 25_000.0) * 1.18))
+    s_poi = min(2.3, math.sqrt(max(poi_eff, 0.0)) * 1.2)
+    s_dvol = min(0.9, dvol_eff / 44.4)
+    w_sc = round(min(10.0, max(0.0, s_rel + s_raw + s_poi + s_dvol + s_exec + cat_pen + struct_pen + hedge_pen)), 1)
+    hedge_risk = r.get("hedge_risk") or (
+        "high" if cat == "hedge_or_macro" else "medium" if cat in ("vol_structure", "unclear") else "low"
+    )
+    is_lead = bool(cat in ("directional_long", "directional_short") and side == "ASK" and conf in ("high", "medium"))
+    if not is_lead:
+        w_sc = min(w_sc, 5.5)
+    alarm = bool(
+        w_sc >= 6.3 and is_lead and et in ("SWEEP", "BLOCK") and hedge_risk == "low"
+        and dtag not in ("ETF_PUT_HEDGE?", "CALL_SOLD_AT_BID", "PUT_SOLD_AT_BID", "MULTI_LEG")
+    )
+    return w_sc, round(pct_tk, 3), alarm
 
 # ── Tavily Budget ────────────────────────────────────────────────────
 
@@ -1508,10 +1617,35 @@ def _build_signal_context():
 
     if "flow" in bot_lower or is_conf:
         flow_data = read_signal("flow")
-        if flow_data:
-            signal_context += "\n\n=== OPTIONS FLOW SIGNAL DATA (Composite Whale Score + Structure) ===\n"
+        if not flow_data:
+            signal_context += (
+                "\n\n=== OPTIONS FLOW SIGNAL DATA ===\n"
+                "DATA UNAVAILABLE: no flow signal was found for today. Do NOT open new flow-based trades; "
+                "only manage existing positions or return [].\n"
+            )
+        else:
+            signal_context += "\n\n=== OPTIONS FLOW SIGNAL DATA (Directional Leads + Hedge/Structure Context) ===\n"
             as_of = flow_data.get("data_as_of_ny") or flow_data.get("scraped_at") or "unknown"
-            signal_context += f"Date: {flow_data.get('session_date') or flow_data.get('date', 'unknown')} | As Of: {as_of}\n"
+            age_min = _signal_age_minutes(flow_data.get("scraped_at"))
+            age_s = f"{age_min} min" if age_min is not None else "unknown"
+            signal_context += (
+                f"Date: {flow_data.get('session_date') or flow_data.get('date', 'unknown')} | "
+                f"As Of: {as_of} | Signal Age: {age_s}\n"
+            )
+            if age_min is not None and age_min > 30:
+                signal_context += (
+                    "WARNING: FLOW SIGNAL IS STALE (>30 min old). Treat it as background context only; "
+                    "do NOT initiate new positions from stale flow.\n"
+                )
+            stats = flow_data.get("flow_stats") or {}
+            if stats:
+                signal_context += (
+                    f"Flow Stats: total={stats.get('total_feed_prints', 0)} | single-leg={stats.get('single_leg_prints', 0)} | "
+                    f"directional leads={stats.get('directional_leads', 0)} | alarms={stats.get('alarm_count', 0)} | "
+                    f"overwrite={stats.get('overwrite_prints', 0)} | hedge/macro={stats.get('hedge_or_macro_prints', 0)} | "
+                    f"support={stats.get('support_prints', 0)} | vol-structure={stats.get('vol_structure_prints', 0)} | "
+                    f"unclear={stats.get('unclear_prints', 0)}\n"
+                )
             cboe_ratios = flow_data.get("market_ratios") or flow_data.get("cboe_market_ratios") or {}
             if cboe_ratios:
                 parts = [
@@ -1532,6 +1666,104 @@ def _build_signal_context():
                         f"Calls=${grp.get('total_call_premium_usd', 0):,} vs Puts=${grp.get('total_put_premium_usd', 0):,}\n"
                     )
 
+            digest = flow_data.get("flow_digest") or []
+            if digest:
+                signal_context += "Flow Digest (deterministic grouping; hedge/structure caveats matter):\n"
+                d_cap = 5 if (is_conf and is_groq) else (8 if is_groq else 12)
+                for dg in digest[:d_cap]:
+                    parts = []
+                    if dg.get("directional_long_premium_usd"):
+                        parts.append(f"DIR_LONG=${dg['directional_long_premium_usd']:,.0f}")
+                    if dg.get("directional_short_premium_usd"):
+                        parts.append(f"DIR_SHORT=${dg['directional_short_premium_usd']:,.0f}")
+                    if dg.get("hedge_or_macro_premium_usd"):
+                        parts.append(f"HEDGE/MACRO=${dg['hedge_or_macro_premium_usd']:,.0f}")
+                    if dg.get("overwrite_premium_usd"):
+                        parts.append(f"OVERWRITE=${dg['overwrite_premium_usd']:,.0f}")
+                    if dg.get("support_premium_usd"):
+                        parts.append(f"PUT-SELL/SUPPORT=${dg['support_premium_usd']:,.0f}")
+                    if dg.get("vol_structure_premium_usd"):
+                        parts.append(f"VOL-STRUCT=${dg['vol_structure_premium_usd']:,.0f}")
+                    if dg.get("unclear_premium_usd"):
+                        parts.append(f"UNCLEAR=${dg['unclear_premium_usd']:,.0f}")
+                    if not parts:
+                        parts.append(f"TOTAL=${dg.get('total_premium_usd', 0):,.0f}")
+                    extras = []
+                    if dg.get("structure_guess"):
+                        extras.append(f"structure={dg['structure_guess']}")
+                    if dg.get("hedge_risk"):
+                        extras.append(f"hedge_risk={dg['hedge_risk']}")
+                    if dg.get("earnings_near"):
+                        extras.append(f"EARNINGS in {dg.get('earnings_days_until')}d")
+                    if dg.get("spot_price") is not None:
+                        extras.append(f"spot=${dg['spot_price']}")
+                    signal_context += f"  - {dg.get('ticker', '?')}: " + " ".join(parts) + " | " + " ".join(extras) + "\n"
+                    for note in (dg.get("notes") or [])[:(1 if (is_groq or is_conf) else 2)]:
+                        signal_context += f"      note: {note}\n"
+
+            all_tf = flow_data.get("ticker_flow") or []
+            tf_map = {t.get("ticker"): t for t in all_tf if t.get("ticker")}
+
+            short_dte_env = (os.environ.get("FLOW_DTE_MAX") or "").strip()
+            dte_max = int(short_dte_env) if short_dte_env.isdigit() else (7 if "short" in bot_lower else None)
+
+            single_whales = []
+            for r in flow_data.get("flow_feed") or []:
+                if r.get("exec_type") == "MULTI-LEG" or r.get("multi_leg") == "MULTI-LEG":
+                    continue
+                usd = r.get("trade_usd") or r.get("largest_trade_usd") or 0
+                if usd <= 0:
+                    continue
+                dte_val = r.get("dte")
+                if dte_max is not None and (dte_val is None or dte_val > dte_max):
+                    continue
+                w_sc, pct_tk, alarm = _bot_row_score(r, tf_map)
+                rc = dict(r)
+                rc["_w"] = w_sc
+                rc["_pct_tk"] = pct_tk
+                rc["_alarm"] = alarm
+                rc["_category"] = r.get("flow_category") or _fallback_flow_category(r)
+                side_conf = (r.get("side_confidence") or "").lower()
+                if r.get("side") == "MID" or not r.get("side"):
+                    side_conf = "low"
+                elif side_conf not in ("high", "medium", "low"):
+                    side_conf = "medium"
+                rc["_side_conf"] = side_conf
+                rc["_is_lead"] = bool(
+                    rc["_category"] in ("directional_long", "directional_short")
+                    and r.get("side") == "ASK"
+                    and side_conf in ("high", "medium")
+                )
+                single_whales.append(rc)
+
+            single_whales.sort(
+                key=lambda r: (r["_w"], r.get("trade_usd") or r.get("largest_trade_usd") or 0),
+                reverse=True,
+            )
+            leads = [r for r in single_whales if r["_is_lead"]]
+            excluded_count = len(single_whales) - len(leads)
+
+            strong_tickers = {r.get("ticker") for r in leads if r["_w"] >= 6.0}
+            max_per_tk = 2 if len(strong_tickers) >= 6 else 4
+            tape_cap = 10 if (is_conf and is_groq) else (12 if is_groq else 18)
+
+            pool = leads if leads else single_whales[:min(4, tape_cap)]
+            tape = []
+            seen_tk = {}
+            for r in pool:
+                tk = r.get("ticker")
+                if seen_tk.get(tk, 0) >= max_per_tk:
+                    continue
+                seen_tk[tk] = seen_tk.get(tk, 0) + 1
+                tape.append(r)
+                if len(tape) >= tape_cap:
+                    break
+
+            # Ticker structure: include tape/digest tickers first so every lead has context.
+            tape_tickers = list(dict.fromkeys(r.get("ticker") for r in tape if r.get("ticker")))
+            digest_tickers = [dg.get("ticker") for dg in digest if dg.get("ticker")]
+            priority = set(tape_tickers + digest_tickers)
+
             def _fmt_ticker_struct(items):
                 out = ""
                 for tf in items:
@@ -1548,118 +1780,52 @@ def _build_signal_context():
                     short_v = tf.get("finra_short_pct")
                     if short_v is not None:
                         extras.append(f"ShortVol={short_v}%")
+                    if tf.get("earnings_near"):
+                        extras.append(f"EARNINGS in {tf.get('earnings_days_until')}d")
                     extra_str = (" " + " ".join(extras)) if extras else ""
                     out += f"  {tf.get('ticker', '?')} ({tf.get('category', '?')}) P/C={tf.get('ticker_pc_ratio', 0):.2f}{extra_str}\n"
                 return out
 
-            all_tf = flow_data.get("ticker_flow") or []
             if all_tf:
                 stock_tf = [t for t in all_tf if t.get("category") == "single_stock"]
                 etf_tf = [t for t in all_tf if t.get("category") == "index_etf"]
-                s_cap = 6 if (is_groq or is_conf) else 10
+                s_cap = 8 if (is_groq or is_conf) else 12
                 e_cap = 4 if (is_groq or is_conf) else 6
-                if stock_tf or etf_tf:
-                    signal_context += "Top Ticker Structure:\n"
-                    signal_context += _fmt_ticker_struct(stock_tf[:s_cap] + etf_tf[:e_cap])
-                else:
-                    signal_context += "Top Ticker Structure:\n"
-                    signal_context += _fmt_ticker_struct(all_tf[:(10 if is_groq else 16)])
-
-            # Single-leg whale prints ranked by normalized Composite Whale Score (W = 0..10)
-            raw_feed = flow_data.get("flow_feed") or []
-            tf_map = {t.get("ticker"): t for t in all_tf if t.get("ticker")}
-
-            def _row_score(r):
-                if r.get("whale_score") is not None and r.get("pct_ticker_prem") is not None:
-                    return float(r["whale_score"]), float(r["pct_ticker_prem"]), bool(r.get("unusual_alarm"))
-                tk = r.get("ticker") or ""
-                tf = tf_map.get(tk) or {}
-                tk_prem = max((tf.get("call_premium_usd") or 0) + (tf.get("put_premium_usd") or 0), 1)
-                usd = float(r.get("trade_usd") or r.get("largest_trade_usd") or 0)
-                pct_tk = (usd / tk_prem) * 100.0 if usd > 0 else 0.0
-                poi = float(r.get("print_oi_ratio") or 0.0)
-                vol_oi = float(r.get("vol_oi_ratio") or 0.0)
-                poi_eff = poi if poi > 0 else min(vol_oi, 10.0) * 0.45
-                dvol = float(r.get("pct_of_day_vol") or 0.0)
-                dvol_eff = dvol if r.get("pct_of_day_vol") is not None else (22.0 if usd >= 1_000_000 else 0.0)
-                et = r.get("exec_type") or ""
-                side = r.get("side") or ""
-                opt_t = (r.get("type") or "").lower()
-                dte_v = r.get("dte")
-                itm_v = r.get("itm_pct")
-                dtag = r.get("det_tag") or ""
-                if not dtag:
-                    if side == "BID" and opt_t == "call" and itm_v is not None and itm_v <= 1.0:
-                        dtag = "CALL_SOLD_AT_BID"
-                    elif side == "BID" and opt_t == "put" and itm_v is not None and itm_v <= 1.0:
-                        dtag = "PUT_SOLD_AT_BID"
-                    elif r.get("category") == "index_etf" and opt_t == "put" and dte_v is not None and dte_v <= 14 and usd < 1_000_000:
-                        dtag = "ETF_PUT_HEDGE?"
-                s_rel = min(2.7, pct_tk * 5.4)
-                s_raw = min(2.7, max(0.0, math.log10(max(usd, 10_000.0) / 25_000.0) * 1.18))
-                s_poi = min(2.3, math.sqrt(max(poi_eff, 0.0)) * 1.2)
-                s_dvol = min(0.9, dvol_eff / 44.4)
-                exec_base = 0.9 if et == "SWEEP" else (0.7 if usd >= 750_000 else 0.35)
-                s_exec = exec_base + (0.5 if side in ("ASK", "BID") else 0.0)
-                h_pen = -0.4 if (dtag == "ETF_PUT_HEDGE?" and usd < 1_000_000) else 0.0
-                w_sc = round(min(10.0, max(0.0, s_rel + s_raw + s_poi + s_dvol + s_exec + h_pen)), 1)
-                alarm = bool(w_sc >= 6.3 and dtag not in ("ETF_PUT_HEDGE?", "CALL_SOLD_AT_BID", "MULTI_LEG"))
-                return w_sc, round(pct_tk, 3), alarm
-
-            short_dte_env = (os.environ.get("FLOW_DTE_MAX") or "").strip()
-            dte_max = int(short_dte_env) if short_dte_env.isdigit() else (7 if "short" in bot_lower else None)
-
-            single_whales = []
-            for r in raw_feed:
-                if r.get("exec_type") == "MULTI-LEG" or r.get("multi_leg") == "MULTI-LEG":
-                    continue
-                usd = r.get("trade_usd") or r.get("largest_trade_usd") or 0
-                if usd <= 0:
-                    continue
-                dte_val = r.get("dte")
-                if dte_max is not None and (dte_val is None or dte_val > dte_max):
-                    continue
-                w_sc, pct_tk, alarm = _row_score(r)
-                rc = dict(r)
-                rc["_w"] = w_sc
-                rc["_pct_tk"] = pct_tk
-                rc["_alarm"] = alarm
-                single_whales.append(rc)
-
-            single_whales.sort(
-                key=lambda r: (r["_w"], r.get("trade_usd") or r.get("largest_trade_usd") or 0),
-                reverse=True,
-            )
-
-            # Adaptive ticker cap: only diversify (<=2/ticker) when >=6 distinct tickers have strong signals
-            strong_tickers = {
-                r.get("ticker") for r in single_whales
-                if r["_w"] >= 6.0 and r.get("det_tag") not in ("ETF_PUT_HEDGE?", "CALL_SOLD_AT_BID", "PUT_SOLD_AT_BID", "MULTI_LEG")
-            }
-            max_per_tk = 2 if len(strong_tickers) >= 6 else 4
-            tape_cap = 10 if (is_conf and is_groq) else (12 if is_groq else 18)
-
-            tape = []
-            seen_tk = {}
-            for r in single_whales:
-                tk = r.get("ticker")
-                if seen_tk.get(tk, 0) >= max_per_tk:
-                    continue
-                seen_tk[tk] = seen_tk.get(tk, 0) + 1
-                tape.append(r)
-                if len(tape) >= tape_cap:
-                    break
-            if len(tape) < tape_cap and len(single_whales) > len(tape):
-                used_ids = {id(x) for x in tape}
-                for r in single_whales:
-                    if id(r) not in used_ids:
-                        tape.append(r)
-                        if len(tape) >= tape_cap:
-                            break
+                tape_stock = [tk for tk in tape_tickers if (tf_map.get(tk) or {}).get("category") != "index_etf"]
+                tape_etf = [tk for tk in tape_tickers if (tf_map.get(tk) or {}).get("category") == "index_etf"]
+                s_cap = min(16, max(s_cap, len(tape_stock)))
+                e_cap = min(8, max(e_cap, len(tape_etf)))
+                ordered_stock = (
+                    [t for t in stock_tf if t.get("ticker") in priority]
+                    + [t for t in stock_tf if t.get("ticker") not in priority]
+                )[:s_cap]
+                ordered_etf = (
+                    [t for t in etf_tf if t.get("ticker") in priority]
+                    + [t for t in etf_tf if t.get("ticker") not in priority]
+                )[:e_cap]
+                signal_context += "Top Ticker Structure:\n"
+                signal_context += _fmt_ticker_struct(ordered_stock + ordered_etf)
 
             if tape:
-                dte_note = f"0-{dte_max}d Short-DTE" if dte_max is not None else "All DTEs — weigh 0-3d gamma/lag risk vs 7-45d swings"
-                signal_context += f"Top Single-Leg Whale Prints ({dte_note}; ranked by Whale Score W=0..10: tkPrem% + print/OI + dayVol% + urgency + $):\n"
+                if leads:
+                    signal_context += (
+                        f"Directional single-leg leads shown: {len(tape)} of {len(leads)} "
+                        f"(single-leg total {len(single_whales)}; {excluded_count} overwrite/hedge/support/vol/unclear/low-confidence excluded from ranking).\n"
+                    )
+                else:
+                    signal_context += (
+                        "NO CLEAN DIRECTIONAL ASK-SIDE LEADS FOUND. Showing top raw prints only for context — "
+                        "DO NOT open new trades from overwrite/hedge/MID/unclear flow.\n"
+                    )
+                dte_note = f"0-{dte_max}d Short-DTE" if dte_max is not None else "All DTEs — weigh 0-2d gamma/lag risk vs 3-45d swings vs 46d+ positioning"
+                header = (
+                    "Top Directional Single-Leg Leads"
+                    if leads else
+                    "Top Raw Prints (NON-DIRECTIONAL FALLBACK — do not chase)"
+                )
+                signal_context += (
+                    f"{header} ({dte_note}; W=0..10 directional score; side is a snapshot estimate, check side_conf):\n"
+                )
                 for fr in tape:
                     ts = fr.get("time_ny") or fr.get("largest_trade_time_ny") or "-"
                     usd = fr.get("trade_usd") or fr.get("largest_trade_usd") or 0
@@ -1667,16 +1833,30 @@ def _build_signal_context():
                     px = fr.get("trade_price") or fr.get("largest_trade_price") or 0
                     exec_t = fr.get("exec_type") or "BLOCK"
                     side_s = f"[{fr['side']}]" if fr.get("side") else ""
+                    side_conf_s = f" side_conf={fr.get('_side_conf')}" if fr.get("_side_conf") else ""
                     tag_s = f"[{fr['det_tag']}]" if fr.get("det_tag") else ""
                     alarm_s = " [ALARM]" if fr.get("_alarm") else ""
+                    rank = fr.get("lead_rank") if fr.get("_is_lead") else fr.get("day_rank")
+                    rank_s = f"#{rank} " if rank else ""
+                    age_s = f" age={fr['age_min']}m" if fr.get("age_min") is not None else ""
+                    new_s = " NEW" if fr.get("is_new_this_scrape") else ""
                     itm_s = f", ITM={fr['itm_pct']}%" if fr.get("itm_pct") is not None else ""
+                    spot_s = f", spot=${fr['stock_price']}" if fr.get("stock_price") is not None else ""
                     dvol_s = f", dayVol%={fr['pct_of_day_vol']}%" if fr.get("pct_of_day_vol") is not None else ""
                     poi_s = f", print/OI={fr['print_oi_ratio']}x" if fr.get("print_oi_ratio") is not None else ""
+                    open_s = f", open_proxy={fr['opening_proxy']}" if fr.get("opening_proxy") else ""
+                    struct_s = f", struct={fr['structure_guess']}" if fr.get("structure_guess") else ""
+                    hedge_s = f", hedge_risk={fr['hedge_risk']}" if fr.get("hedge_risk") else ""
+                    earn_s = (
+                        f", EARNINGS in {fr['earnings_days_until']}d"
+                        if fr.get("earnings_near") and fr.get("earnings_days_until") is not None else ""
+                    )
                     signal_context += (
-                        f"  * W={fr['_w']}/10{alarm_s} | {ts} | {fr.get('ticker', '?')} {fr.get('type', '?').upper()} "
-                        f"${fr.get('strike', '?')} exp={fr.get('expiry', '?')} ({fr.get('dte', '?')}d{itm_s}) "
-                        f"[{exec_t}]{side_s}{tag_s} | trade=${usd:,} ({cts:,}@${px}), "
-                        f"tkPrem%={fr['_pct_tk']}%, vol/OI={fr.get('vol_oi_ratio', 0)}x{poi_s}{dvol_s}\n"
+                        f"  * {rank_s}W={fr['_w']}/10{alarm_s}{new_s}{age_s} | {ts} | "
+                        f"{fr.get('ticker', '?')} {fr.get('type', '?').upper()} ${fr.get('strike', '?')} "
+                        f"exp={fr.get('expiry', '?')} ({fr.get('dte', '?')}d{itm_s}{spot_s}) "
+                        f"[{exec_t}]{side_s}{side_conf_s}{tag_s}{struct_s}{hedge_s} | trade=${usd:,} ({cts:,}@${px}), "
+                        f"tkPrem%={fr['_pct_tk']}%, vol/OI={fr.get('vol_oi_ratio', 0)}x{poi_s}{dvol_s}{open_s}{earn_s}\n"
                     )
             if flow_data.get("tavily_flow_intel"):
                 for ti in flow_data["tavily_flow_intel"][:2]:
@@ -1710,7 +1890,7 @@ Trigger: market {session} (a scheduled review)
 
 Choose deliberate portfolio adjustments. Output up to 5 decisions.
 For each: ticker, type ("stock"/"etf"/"crypto"/"forex"/"brazil"), position ("long"/"short"),
-cash_amount (margin to allocate; 0 to close), leverage (1.0 to 10.0), reasoning.
+cash_amount (margin to allocate; 0 to close), leverage (1.0 to {MAX_LEVERAGE:g}; hard cap {MAX_LEVERAGE:g}x, strategy prompt cap may be lower), reasoning.
 
 Holding is implicit — omit tickers you want to keep (return [] to hold all current positions unchanged, or remain idle if in cash).
 "No new signal" / "do not enter" applies ONLY to opening NEW trades — NEVER close an open position just because today's news/flow is quiet. Close (cash_amount: 0) or adjust an open position only if its original thesis invalidated, reversed, or reached your target/horizon.
@@ -1878,10 +2058,15 @@ def decide_and_trade(session):
             continue
 
         try:
-            leverage = float(decision.get("leverage", 1.0) or 1.0)
+            requested_leverage = float(decision.get("leverage", 1.0) or 1.0)
         except (ValueError, TypeError):
-            leverage = 1.0
-        leverage = max(1.0, min(10.0, leverage))
+            requested_leverage = 1.0
+        if requested_leverage > MAX_LEVERAGE:
+            logger.warning(
+                f"[{BOT_NAME}] Leverage {requested_leverage:g}x for {ticker} exceeds "
+                f"MAX_LEVERAGE {MAX_LEVERAGE:g}x; capping to {MAX_LEVERAGE:g}x."
+            )
+        leverage = max(1.0, min(MAX_LEVERAGE, requested_leverage))
 
         try:
             cash_amount = float(decision.get("cash_amount", 0.0) or 0.0)

@@ -628,14 +628,14 @@ def _sanitize_flow_doc(doc: dict) -> dict:
         if short_pct is not None:
             t["short_vol_pct"] = short_pct
         t["volume_spikes"] = [
-            {k: v for k, v in vs.items() if k != "source"}
+            {k: v for k, v in vs.items() if k not in ("source", "side_source")}
             for vs in (t.get("volume_spikes") or [])
         ]
         cleaned_tickers.append(t)
     clean["ticker_flow"] = cleaned_tickers
 
     clean["flow_feed"] = [
-        {k: v for k, v in row.items() if k != "source"}
+        {k: v for k, v in row.items() if k not in ("source", "side_source")}
         for row in (clean.get("flow_feed") or [])
     ]
     return clean

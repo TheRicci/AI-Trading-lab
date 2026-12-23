@@ -107,7 +107,7 @@ class TestMockBacktest(unittest.TestCase):
         self.assertEqual(len(log_errors), 0, f"Unexpected log errors: {log_errors}")
 
     def test_validate_backtest_output_catches_invalid_leverage(self):
-        """Verifies that invalid leverage (> 10x) is rejected."""
+        """Verifies that invalid leverage (> 3x hard cap) is rejected."""
         import sys
         from pathlib import Path
         repo_root = Path(__file__).resolve().parent.parent
@@ -121,13 +121,28 @@ class TestMockBacktest(unittest.TestCase):
                     "entryPrice": 100.0,
                     "markPrice": 100.0,
                     "notional": 10000.0,
-                    "leverage": 50.0,  # Invalid: capped at 10.0x
+                    "leverage": 4.0,  # Invalid: exceeds 3.0x hard cap
                     "action": "long",
                 }
             }
         }
         errors = validate_portfolio_state(invalid_portfolio)
         self.assertTrue(any("leverage" in e for e in errors))
+
+        at_cap_portfolio = {
+            "cash": 80000.0,
+            "positions": {
+                "NVDA": {
+                    "entryPrice": 100.0,
+                    "markPrice": 100.0,
+                    "notional": 10000.0,
+                    "leverage": 3.0,  # Valid: at hard cap
+                    "action": "long",
+                }
+            }
+        }
+        errors = validate_portfolio_state(at_cap_portfolio)
+        self.assertEqual(len(errors), 0, f"3x leverage should be valid: {errors}")
 
 
 if __name__ == "__main__":

@@ -55,8 +55,11 @@ resource "aws_lambda_permission" "fed_scraper_preclose_scheduler" {
   source_arn    = aws_scheduler_schedule.fed_scraper_preclose.arn
 }
 
-# Flow scraper: every 15 minutes across US market hours (09:00-16:45 ET Mon-Fri)
-# to power the live feed & morning/close bot runs.
+# Flow scraper: every 15 minutes across US market hours, offset to :05/:20/:35/:50 ET.
+# OPRA data is ~16m delayed (alpaca_latest_window uses now-16m), so the 09:50 run
+# is the first live write of the day (09:34 cutoff). Earlier 09:05/20/35 runs are
+# cheap no-ops. Morning/close bots start at 10:10+ / 15:36+ ET to give the first
+# scrape time to finish and to avoid racing the following scrape.
 resource "aws_scheduler_schedule" "flow_scraper" {
   name       = "flow-scraper-schedule"
   group_name = "default"
@@ -65,7 +68,7 @@ resource "aws_scheduler_schedule" "flow_scraper" {
     mode = "OFF"
   }
 
-  schedule_expression          = "cron(0,15,30,45 9-16 ? * MON-FRI *)"
+  schedule_expression          = "cron(5,20,35,50 9-16 ? * MON-FRI *)"
   schedule_expression_timezone = "America/New_York"
 
   target {
@@ -85,9 +88,9 @@ resource "aws_lambda_permission" "flow_scraper_scheduler" {
 }
 
 # ── Bot open-session (morning) schedules ─────────────────────────────
-# Runs at 10:00+ AM ET (America/New_York), right after the 08:50 ET fed-scraper
-# and 09:45 ET flow-scraper finish so live morning quotes and options
-# flow are available year-round across both DST and standard time.
+# Runs at 10:10+ AM ET (America/New_York), after the 08:50 ET fed-scraper and
+# the first live 09:50 ET flow-scraper have finished so live morning quotes and
+# options flow are available year-round across both DST and standard time.
 resource "aws_scheduler_schedule" "bot_open" {
   for_each = { for k, v in var.bots : k => v if contains(v.allowed_sessions, "open") }
 
@@ -98,7 +101,7 @@ resource "aws_scheduler_schedule" "bot_open" {
     mode = "OFF"
   }
 
-  schedule_expression          = coalesce(each.value.open_cron_et, "cron(${each.value.schedule_offset_minutes} 10 ? * MON-FRI *)")
+  schedule_expression          = coalesce(each.value.open_cron_et, "cron(${10 + each.value.schedule_offset_minutes} 10 ? * MON-FRI *)")
   schedule_expression_timezone = "America/New_York"
 
   target {
@@ -152,7 +155,9 @@ resource "aws_lambda_permission" "bot_mid_scheduler" {
 }
 
 # ── Bot close-session schedules ──────────────────────────────────────
-# Runs at 15:30+ ET (or per-bot close_cron_et override) in America/New_York.
+# Runs at 15:36+ ET (or per-bot close_cron_et override) in America/New_York.
+# Offset a few minutes past the 15:30-15:35 window so the 15:35 flow scrape
+# does not race the close bots.
 resource "aws_scheduler_schedule" "bot_close" {
   for_each = { for k, v in var.bots : k => v if contains(v.allowed_sessions, "close") }
 
@@ -163,7 +168,7 @@ resource "aws_scheduler_schedule" "bot_close" {
     mode = "OFF"
   }
 
-  schedule_expression          = coalesce(each.value.close_cron_et, "cron(${30 + each.value.schedule_offset_minutes} 15 ? * MON-FRI *)")
+  schedule_expression          = coalesce(each.value.close_cron_et, "cron(${36 + each.value.schedule_offset_minutes} 15 ? * MON-FRI *)")
   schedule_expression_timezone = "America/New_York"
 
   target {

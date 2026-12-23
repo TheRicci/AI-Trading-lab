@@ -36,6 +36,7 @@ import tavily_budget
 REPO_ROOT = Path(__file__).resolve().parent.parent
 SCRIPTS_DIR = Path(__file__).resolve().parent
 STATE_DIR = SCRIPTS_DIR / "backtest_state"
+MAX_LEVERAGE = 3.0
 
 
 def load_api_keys():
@@ -781,7 +782,7 @@ For each decision, choose:
 - `ticker`: The symbol (e.g. NVDA, AAPL)
 - `position`: "long" or "short". To completely close an existing position, just output its ticker with `"cash_amount": 0`.
 - `cash_amount`: The absolute dollar amount of your free cash you want to allocate to this trade as margin (e.g. 15000). To increase/decrease an existing position, output the NEW total cash amount you want allocated to it. To close an existing position, output 0.
-- `leverage`: 1.0 (spot) up to 10.0 (margin). If you choose 0 cash_amount, this is ignored.
+- `leverage`: 1.0 (spot) up to {MAX_LEVERAGE:g} (hard cap {MAX_LEVERAGE:g}x, strategy cap may be lower). If you choose 0 cash_amount, this is ignored.
 - `reasoning`: A short sentence explaining why.
 
 CRITICAL INSTRUCTIONS:
@@ -903,7 +904,7 @@ def execute_session_step(
         reasoning = str(decision.get("reasoning", ""))
 
         try:
-            leverage = max(1.0, min(10.0, float(decision.get("leverage") or 1.0)))
+            leverage = max(1.0, min(MAX_LEVERAGE, float(decision.get("leverage") or 1.0)))
         except (ValueError, TypeError):
             leverage = 1.0
 

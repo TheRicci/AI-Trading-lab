@@ -107,6 +107,19 @@ export interface FlowSentimentSummary {
   total_put_premium_usd: number;
 }
 
+export type FlowCategory =
+  | "directional_long"
+  | "directional_short"
+  | "hedge_or_macro"
+  | "overwrite"
+  | "support"
+  | "vol_structure"
+  | "unclear"
+  | "multi_leg"
+  | string;
+
+export type FlowHedgeRisk = "low" | "medium" | "high" | string;
+
 export interface FlowSpikeItem {
   ticker?: string;
   category?: "single_stock" | "index_etf" | string;
@@ -116,6 +129,7 @@ export interface FlowSpikeItem {
   dte?: number | null;
   trading_dte?: number | null;
   near_expiry?: boolean;
+  expiry_bucket?: string;
   stock_price?: number;
   itm_pct?: number;
   volume: number;
@@ -126,6 +140,10 @@ export interface FlowSpikeItem {
   last_price?: number;
   contract?: string;
   side?: "ASK" | "BID" | "MID" | string | null;
+  side_confidence?: "high" | "medium" | "low" | "unknown" | string | null;
+  side_as_of?: string | null;
+  quote_bid?: number | null;
+  quote_ask?: number | null;
   print_id?: string;
   time_ny?: string;
   exec_type?: "SWEEP" | "BLOCK" | "MULTI-LEG" | string;
@@ -139,6 +157,18 @@ export interface FlowSpikeItem {
   whale_score?: number;
   unusual_alarm?: boolean;
   det_tag?: string;
+  flow_category?: FlowCategory;
+  structure_guess?: string;
+  hedge_risk?: FlowHedgeRisk;
+  directional_lead?: boolean;
+  lead_rank?: number | null;
+  day_rank?: number | null;
+  opening_proxy?: "high" | "medium" | "low" | string | null;
+  age_min?: number | null;
+  is_new_this_scrape?: boolean;
+  earnings_date?: string | null;
+  earnings_days_until?: number | null;
+  earnings_near?: boolean;
   ai_intent?: "DIR_BULL" | "DIR_BEAR" | "LIKELY_HEDGE" | "OVERWRITE" | string;
   ai_note?: string;
   largest_trade_contracts?: number;
@@ -162,13 +192,88 @@ export interface FlowTickerSummary {
   ticker_pc_ratio: number;
   call_premium_usd: number;
   put_premium_usd: number;
+  flow_premium_usd?: number;
+  flow_print_count?: number;
   net_gex_millions?: number | null;
   call_wall?: number | null;
   put_wall?: number | null;
   finra_short_pct?: number | null;
   short_vol_pct?: number | null;
   finra_short_date?: string | null;
+  earnings_date?: string | null;
+  earnings_days_until?: number | null;
+  earnings_near?: boolean;
   volume_spikes: FlowSpikeItem[];
+}
+
+export interface FlowDigestStructure {
+  ticker: string;
+  expiry: string;
+  dte?: number | null;
+  expiry_bucket?: string;
+  structure_guess: string;
+  hedge_risk: FlowHedgeRisk;
+  total_usd: number;
+  directional_long_usd: number;
+  directional_short_usd: number;
+  hedge_or_macro_usd: number;
+  overwrite_usd: number;
+  support_usd: number;
+  vol_structure_usd: number;
+  unclear_usd: number;
+  ask_call_usd: number;
+  ask_put_usd: number;
+  bid_call_usd: number;
+  bid_put_usd: number;
+  order_count: number;
+  ask_order_count: number;
+}
+
+export interface FlowDigestEntry {
+  ticker: string;
+  category?: "single_stock" | "index_etf" | string;
+  spot_price?: number | null;
+  earnings_date?: string | null;
+  earnings_days_until?: number | null;
+  earnings_near?: boolean;
+  total_premium_usd: number;
+  directional_long_premium_usd: number;
+  directional_short_premium_usd: number;
+  hedge_or_macro_premium_usd: number;
+  overwrite_premium_usd: number;
+  support_premium_usd: number;
+  vol_structure_premium_usd: number;
+  unclear_premium_usd: number;
+  net_directional_premium_usd: number;
+  ask_call_premium_usd: number;
+  ask_put_premium_usd: number;
+  bid_call_premium_usd: number;
+  bid_put_premium_usd: number;
+  order_count: number;
+  ask_order_count: number;
+  expiry_count: number;
+  structure_guess: string;
+  structure_confidence: string;
+  hedge_risk: FlowHedgeRisk;
+  expiry_buckets?: Record<string, number>;
+  structures?: FlowDigestStructure[];
+  notes?: string[];
+}
+
+export interface FlowStats {
+  total_feed_prints: number;
+  single_leg_prints: number;
+  multi_leg_prints: number;
+  directional_leads: number;
+  alarm_count: number;
+  directional_long_prints: number;
+  directional_short_prints: number;
+  overwrite_prints: number;
+  hedge_or_macro_prints: number;
+  support_prints: number;
+  vol_structure_prints: number;
+  unclear_prints: number;
+  ticker_count: number;
 }
 
 export interface FlowSignalDocument {
@@ -191,6 +296,8 @@ export interface FlowSignalDocument {
   };
   single_stock_sentiment?: FlowSentimentSummary;
   index_etf_sentiment?: FlowSentimentSummary;
+  flow_stats?: FlowStats;
+  flow_digest?: FlowDigestEntry[];
   ticker_flow: FlowTickerSummary[];
   flow_feed: FlowSpikeItem[];
   notFound?: boolean;

@@ -32,6 +32,7 @@ resource "azurerm_linux_function_app" "bot" {
     "BOT_STARTING_CASH"           = each.value.starting_cash
     "BOT_LLM_PROVIDER"            = each.value.llm_provider
     "BOT_LLM_MODEL"               = each.value.llm_model
+    "MAX_LEVERAGE"                = "3.0"
     "FINNHUB_API_KEY"             = var.finnhub_api_key
     "GEMINI_API_KEY"              = var.gemini_api_key
     "GROQ_API_KEY"                = var.groq_api_key

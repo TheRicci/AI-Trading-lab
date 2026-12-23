@@ -39,6 +39,7 @@ resource "aws_lambda_function" "bot" {
       COSMOS_KEY               = var.cosmos_key
       S3_SIGNAL_BUCKET         = aws_s3_bucket.signals.id
       FLOW_DTE_MAX             = each.value.flow_dte_max != null ? tostring(each.value.flow_dte_max) : ""
+      MAX_LEVERAGE             = tostring(each.value.max_leverage)
     }
   }
 }

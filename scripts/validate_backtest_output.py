@@ -10,7 +10,7 @@ Checks:
 - File existence and valid JSON syntax
 - Required top-level keys (botName, cash, positions, startingCash)
 - Mathematical integrity: NAV = freeCash + sum(marginUsed + unrealizedPnL)
-- Leverage bounds: 1.0 <= leverage <= 10.0
+- Leverage bounds: 1.0 <= leverage <= 3.0 (hard cap on bots)
 - Valid trade actions: long, short, flat
 - Price validity: markPrice > 0, entryPrice > 0
 - Discrepancy tolerance <= $0.05
@@ -62,8 +62,8 @@ def validate_portfolio_state(portfolio: dict) -> list[str]:
             errors.append(f"Position '{ticker}' has invalid entry price: {entry_price}")
         if mark_price <= 0:
             errors.append(f"Position '{ticker}' has invalid mark price: {mark_price}")
-        if leverage < 1.0 or leverage > 10.0:
-            errors.append(f"Position '{ticker}' leverage {leverage} outside valid range [1.0, 10.0]")
+        if leverage < 1.0 or leverage > 3.0:
+            errors.append(f"Position '{ticker}' leverage {leverage} outside valid range [1.0, 3.0]")
         if action not in ("long", "short"):
             errors.append(f"Position '{ticker}' has unknown action: '{action}'")
 
@@ -105,8 +105,8 @@ def validate_trade_log(trade_log: list) -> list[str]:
 
         if "leverage" in t:
             lev = float(t["leverage"])
-            if lev < 1.0 or lev > 10.0:
-                errors.append(f"Trade entry #{i+1} leverage {lev} outside allowed range [1.0, 10.0]")
+            if lev < 1.0 or lev > 3.0:
+                errors.append(f"Trade entry #{i+1} leverage {lev} outside allowed range [1.0, 3.0]")
 
     return errors
 

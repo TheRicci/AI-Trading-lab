@@ -3,7 +3,14 @@
 import { useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { getFlowDates, getFlowSignal } from "@/lib/api";
-import type { FlowSignalDocument, FlowSpikeItem, FlowTickerSummary } from "@/lib/types";
+import type {
+  FlowCategory,
+  FlowDigestEntry,
+  FlowSignalDocument,
+  FlowSpikeItem,
+  FlowStats,
+  FlowTickerSummary,
+} from "@/lib/types";
 
 interface FlowBoardProps {
   initialData: FlowSignalDocument | null;
@@ -14,6 +21,7 @@ interface FlowBoardProps {
 
 type TapeSortKey =
   | "whale_score"
+  | "lead_rank"
   | "trade_usd"
   | "time_ny"
   | "pct_ticker_prem"
@@ -23,6 +31,7 @@ type TapeSortKey =
 
 type TickerSortKey =
   | "total_premium"
+  | "dir_net"
   | "call_premium_usd"
   | "put_premium_usd"
   | "ticker_pc_ratio"
@@ -36,7 +45,62 @@ interface ScoredRow extends FlowSpikeItem {
   _alarm: boolean;
   _tradeUsd: number;
   _timeNy: string;
+  _lead: boolean;
+  _category: FlowCategory;
+  _structure: string;
+  _hedgeRisk: string;
 }
+
+const FLOW_CATEGORY_LABEL: Record<string, string> = {
+  directional_long: "DIR LONG",
+  directional_short: "DIR SHORT",
+  hedge_or_macro: "HEDGE / MACRO",
+  overwrite: "OVERWRITE",
+  support: "SUPPORT",
+  vol_structure: "VOL STRUCT",
+  unclear: "UNCLEAR",
+  multi_leg: "MULTI-LEG",
+};
+
+const STRUCTURE_SHORT: Record<string, string> = {
+  long_calls: "LONG CALLS",
+  long_puts: "LONG PUTS",
+  risk_reversal_or_synthetic_long: "RISK REV LONG",
+  risk_reversal_or_synthetic_short: "RISK REV SHORT",
+  mixed_risk_reversals: "MIXED RISK REV",
+  call_spread_or_overwrite: "CALL SPREAD/OW",
+  put_spread_or_hedge: "PUT SPREAD/HEDGE",
+  long_straddle_or_strangle: "LONG VOL",
+  short_vol_or_overwrite: "SHORT VOL",
+  call_overwrite: "CALL OVERWRITE",
+  put_sell_income: "PUT INCOME",
+  index_put_hedge_or_macro: "INDEX PUT HEDGE",
+  multi_leg: "MULTI-LEG",
+  mixed_or_unclear: "MIXED",
+};
+
+const STRUCTURED_GUESSES = new Set([
+  "risk_reversal_or_synthetic_long",
+  "risk_reversal_or_synthetic_short",
+  "call_spread_or_overwrite",
+  "put_spread_or_hedge",
+  "long_straddle_or_strangle",
+  "short_vol_or_overwrite",
+  "mixed_risk_reversals",
+]);
+
+const CATEGORY_PENALTY: Record<string, number> = {
+  overwrite: -1.8,
+  support: -1.2,
+  hedge_or_macro: -1.4,
+  vol_structure: -1.4,
+  unclear: -0.9,
+  multi_leg: -0.5,
+  directional_long: 0,
+  directional_short: 0,
+};
+
+const NON_LEAD_SCORE_CAP = 5.5;
 
 function fmtUsd(val?: number | null): string {
   if (val == null || Number.isNaN(val)) return "—";
@@ -60,10 +124,66 @@ function directionLabel(dir?: string): string {
   return dir.replace(/_/g, " ").toUpperCase();
 }
 
+function sideConfidenceNorm(row: FlowSpikeItem): string {
+  const side = row.side ?? "";
+  const raw = (row.side_confidence ?? "").toLowerCase();
+  if (side === "MID" || !side) return "low";
+  if (raw === "high" || raw === "medium" || raw === "low") return raw;
+  return "medium";
+}
+
+function inferFlowCategory(row: FlowSpikeItem): FlowCategory {
+  if (row.flow_category) return row.flow_category;
+  const side = row.side ?? "";
+  const optType = (row.type ?? "").toLowerCase();
+  const conf = sideConfidenceNorm(row);
+  if (row.exec_type === "MULTI-LEG" || row.multi_leg === "MULTI-LEG" || row.det_tag === "MULTI_LEG") {
+    return "multi_leg";
+  }
+  if (side === "BID" && optType === "call") return "overwrite";
+  if (side === "BID" && optType === "put") return "support";
+  if (row.category === "index_etf" && optType === "put") return "hedge_or_macro";
+  if (side === "ASK" && optType === "call") return conf === "low" ? "unclear" : "directional_long";
+  if (side === "ASK" && optType === "put") return conf === "low" ? "unclear" : "directional_short";
+  return "unclear";
+}
+
+function inferHedgeRisk(category: FlowCategory, row: FlowSpikeItem): string {
+  if (row.hedge_risk) return row.hedge_risk;
+  if (category === "hedge_or_macro") return "high";
+  if (category === "vol_structure" || category === "unclear") return "medium";
+  return "low";
+}
+
+function structureLabel(value: string): string {
+  return STRUCTURE_SHORT[value] ?? value.replace(/_/g, " ").toUpperCase();
+}
+
+function categoryBadgeClass(category: FlowCategory): string {
+  if (category === "directional_long") return "bg-up-dim text-up";
+  if (category === "directional_short") return "bg-down-dim text-down";
+  if (category === "hedge_or_macro" || category === "vol_structure") {
+    return "border border-amber/40 bg-amber-dim text-amber";
+  }
+  if (category === "overwrite" || category === "support") {
+    return "border border-border-hi bg-surface-hi text-secondary";
+  }
+  return "border border-border bg-bg text-dim";
+}
+
 function computeWhaleMetrics(
   row: FlowSpikeItem,
   tickerPremMap: Map<string, number>
-): { whaleScore: number; pctTk: number; alarm: boolean; tradeUsd: number } {
+): {
+  whaleScore: number;
+  pctTk: number;
+  alarm: boolean;
+  tradeUsd: number;
+  lead: boolean;
+  category: FlowCategory;
+  structure: string;
+  hedgeRisk: string;
+} {
   const tradeUsd = row.trade_usd ?? row.largest_trade_usd ?? row.time_value_usd ?? row.notional_usd ?? 0;
   const tk = (row.ticker ?? "").toUpperCase();
   const tkPrem = Math.max(tickerPremMap.get(tk) ?? 0, 1);
@@ -74,13 +194,30 @@ function computeWhaleMetrics(
       ? Math.round((tradeUsd / tkPrem) * 100 * 1000) / 1000
       : 0;
 
-  const isMulti = row.exec_type === "MULTI-LEG" || row.multi_leg === "MULTI-LEG";
+  const category = inferFlowCategory(row);
+  const structure = row.structure_guess ?? "";
+  const hedgeRisk = inferHedgeRisk(category, row);
+  const isMulti =
+    category === "multi_leg" ||
+    row.exec_type === "MULTI-LEG" ||
+    row.multi_leg === "MULTI-LEG";
   if (isMulti) {
-    return { whaleScore: 0, pctTk, alarm: false, tradeUsd };
+    return {
+      whaleScore: 0,
+      pctTk,
+      alarm: false,
+      tradeUsd,
+      lead: false,
+      category: "multi_leg",
+      structure,
+      hedgeRisk,
+    };
   }
 
   const optType = (row.type ?? "").toLowerCase();
   const side = row.side ?? "";
+  const sideConf = sideConfidenceNorm(row);
+  const execType = row.exec_type ?? "";
   let detTag = row.det_tag ?? "";
   if (!detTag) {
     if (side === "BID" && optType === "call" && row.itm_pct != null && row.itm_pct <= 1.0) {
@@ -92,33 +229,54 @@ function computeWhaleMetrics(
     }
   }
 
+  const lead =
+    row.directional_lead != null
+      ? row.directional_lead
+      : (category === "directional_long" || category === "directional_short") &&
+        side === "ASK" &&
+        (sideConf === "high" || sideConf === "medium");
+
   let whaleScore = row.whale_score ?? null;
   if (whaleScore == null) {
     const poi = row.print_oi_ratio ?? 0;
     const volOi = row.vol_oi_ratio ?? 0;
     const poiEff = poi > 0 ? poi : Math.min(volOi, 10) * 0.45;
     const dvolEff = row.pct_of_day_vol != null ? row.pct_of_day_vol : (tradeUsd >= 1_000_000 ? 22 : 0);
-    const execType = row.exec_type ?? "";
 
     const sRelTk = Math.min(2.7, pctTk * 5.4);
     const sRaw = Math.min(2.7, Math.max(0, Math.log10(Math.max(tradeUsd, 10_000) / 25_000) * 1.18));
     const sPoi = Math.min(2.3, Math.sqrt(Math.max(poiEff, 0)) * 1.2);
     const sDvol = Math.min(0.9, dvolEff / 44.4);
-    const execBase = execType === "SWEEP" ? 0.9 : tradeUsd >= 750_000 ? 0.7 : 0.35;
-    const sExec = execBase + (side === "ASK" || side === "BID" ? 0.5 : 0);
-    const hedgePen = detTag === "ETF_PUT_HEDGE?" && tradeUsd < 1_000_000 ? -0.4 : 0;
-    whaleScore = Math.round(Math.min(10, Math.max(0, sRelTk + sRaw + sPoi + sDvol + sExec + hedgePen)) * 10) / 10;
+    let sExec = 0;
+    if (side === "ASK") {
+      const execBase = execType === "SWEEP" ? 0.9 : tradeUsd >= 750_000 ? 0.7 : 0.35;
+      sExec = execBase + (sideConf === "high" || sideConf === "medium" ? 0.5 : 0);
+    } else if (side === "BID") {
+      sExec = execType === "SWEEP" || execType === "BLOCK" ? 0.1 : 0;
+    }
+    const catPen = CATEGORY_PENALTY[category] ?? -0.5;
+    const structPen = STRUCTURED_GUESSES.has(structure) ? -0.4 : 0;
+    const hedgePen = detTag === "ETF_PUT_HEDGE?" ? -0.4 : 0;
+    whaleScore =
+      Math.round(
+        Math.min(10, Math.max(0, sRelTk + sRaw + sPoi + sDvol + sExec + catPen + structPen + hedgePen)) * 10
+      ) / 10;
+    if (!lead) whaleScore = Math.min(whaleScore, NON_LEAD_SCORE_CAP);
   }
 
   const alarm =
     row.unusual_alarm != null
       ? row.unusual_alarm
       : whaleScore >= 6.3 &&
+        lead &&
+        (execType === "SWEEP" || execType === "BLOCK") &&
+        hedgeRisk === "low" &&
         detTag !== "ETF_PUT_HEDGE?" &&
         detTag !== "CALL_SOLD_AT_BID" &&
+        detTag !== "PUT_SOLD_AT_BID" &&
         detTag !== "MULTI_LEG";
 
-  return { whaleScore, pctTk, alarm, tradeUsd };
+  return { whaleScore, pctTk, alarm, tradeUsd, lead, category, structure, hedgeRisk };
 }
 
 function SortIndicator({ active, dir }: { active: boolean; dir: "asc" | "desc" }) {
@@ -148,6 +306,7 @@ export function FlowBoard({ initialData, dates, selectedDate, isExplicitDate = f
   const [minPremium, setMinPremium] = useState<number>(100_000);
   const [singleLegOnly, setSingleLegOnly] = useState(true);
   const [alarmsOnly, setAlarmsOnly] = useState(false);
+  const [flowCatFilter, setFlowCatFilter] = useState<string>("all");
 
   const [tapeSort, setTapeSort] = useState<TapeSortKey>("time_ny");
   const [tapeDir, setTapeDir] = useState<"desc" | "asc">("desc");
@@ -186,7 +345,7 @@ export function FlowBoard({ initialData, dates, selectedDate, isExplicitDate = f
       setTapeDir((d) => (d === "desc" ? "asc" : "desc"));
     } else {
       setTapeSort(key);
-      setTapeDir(key === "dte" ? "asc" : "desc");
+      setTapeDir(key === "dte" || key === "lead_rank" ? "asc" : "desc");
     }
   }
 
@@ -224,7 +383,8 @@ export function FlowBoard({ initialData, dates, selectedDate, isExplicitDate = f
           );
 
     return base.map((row) => {
-      const { whaleScore, pctTk, alarm, tradeUsd } = computeWhaleMetrics(row, tickerPremMap);
+      const { whaleScore, pctTk, alarm, tradeUsd, lead, category, structure, hedgeRisk } =
+        computeWhaleMetrics(row, tickerPremMap);
       return {
         ...row,
         _w: whaleScore,
@@ -232,6 +392,10 @@ export function FlowBoard({ initialData, dates, selectedDate, isExplicitDate = f
         _alarm: alarm,
         _tradeUsd: tradeUsd,
         _timeNy: row.time_ny ?? row.largest_trade_time_ny ?? "-",
+        _lead: lead,
+        _category: category,
+        _structure: structure,
+        _hedgeRisk: hedgeRisk,
       };
     });
   }, [data, tickerPremMap]);
@@ -240,6 +404,50 @@ export function FlowBoard({ initialData, dates, selectedDate, isExplicitDate = f
     () => rawFeedRows.filter((r) => r._alarm).length,
     [rawFeedRows]
   );
+
+  const stats = useMemo<FlowStats>(() => {
+    if (data?.flow_stats) return data.flow_stats;
+    const s: FlowStats = {
+      total_feed_prints: rawFeedRows.length,
+      single_leg_prints: 0,
+      multi_leg_prints: 0,
+      directional_leads: 0,
+      alarm_count: 0,
+      directional_long_prints: 0,
+      directional_short_prints: 0,
+      overwrite_prints: 0,
+      hedge_or_macro_prints: 0,
+      support_prints: 0,
+      vol_structure_prints: 0,
+      unclear_prints: 0,
+      ticker_count: (data?.ticker_flow ?? []).length,
+    };
+    for (const r of rawFeedRows) {
+      if (r._category === "multi_leg") {
+        s.multi_leg_prints += 1;
+        continue;
+      }
+      s.single_leg_prints += 1;
+      if (r._category === "directional_long") s.directional_long_prints += 1;
+      else if (r._category === "directional_short") s.directional_short_prints += 1;
+      else if (r._category === "overwrite") s.overwrite_prints += 1;
+      else if (r._category === "hedge_or_macro") s.hedge_or_macro_prints += 1;
+      else if (r._category === "support") s.support_prints += 1;
+      else if (r._category === "vol_structure") s.vol_structure_prints += 1;
+      else s.unclear_prints += 1;
+      if (r._lead) s.directional_leads += 1;
+      if (r._alarm) s.alarm_count += 1;
+    }
+    return s;
+  }, [data, rawFeedRows]);
+
+  const digestMap = useMemo(() => {
+    const m = new Map<string, FlowDigestEntry>();
+    for (const d of data?.flow_digest ?? []) {
+      m.set(d.ticker.toUpperCase(), d);
+    }
+    return m;
+  }, [data]);
 
   const filteredAndSortedRows = useMemo(() => {
     const q = search.trim().toUpperCase();
@@ -259,6 +467,14 @@ export function FlowBoard({ initialData, dates, selectedDate, isExplicitDate = f
         row.exec_type === "MULTI-LEG" || row.multi_leg === "MULTI-LEG" || row.multi_leg === "SPREAD?";
       if (singleLegOnly && isMulti) return false;
       if (alarmsOnly && !row._alarm) return false;
+      if (flowCatFilter === "leads" && !row._lead) return false;
+      if (
+        flowCatFilter !== "all" &&
+        flowCatFilter !== "leads" &&
+        row._category !== flowCatFilter
+      ) {
+        return false;
+      }
       return true;
     });
 
@@ -272,6 +488,8 @@ export function FlowBoard({ initialData, dates, selectedDate, isExplicitDate = f
       const valA =
         tapeSort === "whale_score"
           ? a._w
+          : tapeSort === "lead_rank"
+          ? a.lead_rank ?? 9999
           : tapeSort === "trade_usd"
           ? a._tradeUsd
           : tapeSort === "pct_ticker_prem"
@@ -284,6 +502,8 @@ export function FlowBoard({ initialData, dates, selectedDate, isExplicitDate = f
       const valB =
         tapeSort === "whale_score"
           ? b._w
+          : tapeSort === "lead_rank"
+          ? b.lead_rank ?? 9999
           : tapeSort === "trade_usd"
           ? b._tradeUsd
           : tapeSort === "pct_ticker_prem"
@@ -298,7 +518,7 @@ export function FlowBoard({ initialData, dates, selectedDate, isExplicitDate = f
     });
 
     return list;
-  }, [rawFeedRows, search, category, optFilter, dteMode, minPremium, singleLegOnly, alarmsOnly, tapeSort, tapeDir]);
+  }, [rawFeedRows, search, category, optFilter, dteMode, minPremium, singleLegOnly, alarmsOnly, flowCatFilter, tapeSort, tapeDir]);
 
   const filteredAndSortedTickers: FlowTickerSummary[] = useMemo(() => {
     const q = search.trim().toUpperCase();
@@ -312,6 +532,9 @@ export function FlowBoard({ initialData, dates, selectedDate, isExplicitDate = f
     list.sort((a, b) => {
       const getVal = (t: FlowTickerSummary): number => {
         if (tickerSort === "total_premium") return (t.call_premium_usd ?? 0) + (t.put_premium_usd ?? 0);
+        if (tickerSort === "dir_net") {
+          return digestMap.get(t.ticker.toUpperCase())?.net_directional_premium_usd ?? 0;
+        }
         if (tickerSort === "call_premium_usd") return t.call_premium_usd ?? 0;
         if (tickerSort === "put_premium_usd") return t.put_premium_usd ?? 0;
         if (tickerSort === "ticker_pc_ratio") return t.ticker_pc_ratio ?? 0;
@@ -323,7 +546,7 @@ export function FlowBoard({ initialData, dates, selectedDate, isExplicitDate = f
     });
 
     return list;
-  }, [data, search, category, tickerSort, tickerDir]);
+  }, [data, search, category, tickerSort, tickerDir, digestMap]);
 
   if (!data || data.notFound) {
     return (
@@ -349,7 +572,7 @@ export function FlowBoard({ initialData, dates, selectedDate, isExplicitDate = f
           <div className="flex items-center gap-2.5 font-mono text-[11px] uppercase tracking-[0.14em] text-dim">
             <span>Options Flow Desk</span>
             <span className="text-border">/</span>
-            <span>Single-Leg Tape &amp; Positioning</span>
+            <span>Directional &amp; Structural Flow</span>
             {alarmCount > 0 && (
               <>
                 <span className="text-border">/</span>
@@ -499,6 +722,44 @@ export function FlowBoard({ initialData, dates, selectedDate, isExplicitDate = f
         </div>
       </div>
 
+      {/* ── Flow Quality Summary ──────────────────────────────────────────── */}
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 border border-border bg-surface px-4 py-2.5 font-mono text-[11px]">
+        <span className="uppercase tracking-[0.1em] text-dim">Flow Quality</span>
+        <span title="Directional ASK-side prints with medium/high side confidence">
+          <span className="font-semibold text-up">{stats.directional_leads}</span>{" "}
+          <span className="text-dim">leads</span>{" "}
+          <span className="text-dim">
+            ({stats.directional_long_prints} long / {stats.directional_short_prints} short)
+          </span>
+        </span>
+        <span title="Unusual alarms require a directional ASK lead, sweep/block, low hedge risk, W ≥ 6.3">
+          <span className="font-semibold text-[#facc15]">{stats.alarm_count}</span>{" "}
+          <span className="text-dim">alarms</span>
+        </span>
+        <span title="Bid-side calls (overwrites/exits) - excluded from directional ranking">
+          <span className="font-semibold text-secondary">{stats.overwrite_prints}</span>{" "}
+          <span className="text-dim">overwrites</span>
+        </span>
+        <span title="Index/macro ETF calls/puts and hedge-like structures">
+          <span className="font-semibold text-secondary">{stats.hedge_or_macro_prints}</span>{" "}
+          <span className="text-dim">hedge/macro</span>
+        </span>
+        <span title="Bid-side put selling (income/support), not urgent directional buying">
+          <span className="font-semibold text-secondary">{stats.support_prints}</span>{" "}
+          <span className="text-dim">support</span>
+        </span>
+        <span title="Long-vol structures, low-confidence/MID sides, and complex spreads">
+          <span className="font-semibold text-secondary">
+            {stats.vol_structure_prints + stats.unclear_prints}
+          </span>{" "}
+          <span className="text-dim">vol/unclear</span>
+        </span>
+        <span className="ml-auto text-dim">
+          {stats.single_leg_prints} single-leg / {stats.multi_leg_prints} multi-leg /{" "}
+          {stats.total_feed_prints} prints
+        </span>
+      </div>
+
       {/* ── Quick Ticker Selector Strip ───────────────────────────────────── */}
       <div className="flex flex-wrap items-center gap-1.5">
         <button
@@ -599,6 +860,24 @@ export function FlowBoard({ initialData, dates, selectedDate, isExplicitDate = f
         </div>
 
         <select
+          aria-label="Flow intent filter"
+          value={flowCatFilter}
+          onChange={(e) => setFlowCatFilter(e.target.value)}
+          className="border border-border bg-bg px-2.5 py-1.5 font-mono text-[12px] text-secondary outline-none focus:border-amber"
+        >
+          <option value="all">Intent: All</option>
+          <option value="leads">Intent: Directional Leads</option>
+          <option value="directional_long">Intent: Dir Long (ASK calls)</option>
+          <option value="directional_short">Intent: Dir Short (ASK puts)</option>
+          <option value="hedge_or_macro">Intent: Hedge / Macro</option>
+          <option value="overwrite">Intent: Overwrite</option>
+          <option value="support">Intent: Support / Put Sales</option>
+          <option value="vol_structure">Intent: Vol Structure</option>
+          <option value="unclear">Intent: Unclear</option>
+          <option value="multi_leg">Intent: Multi-Leg</option>
+        </select>
+
+        <select
           aria-label="Minimum whale print"
           value={minPremium}
           onChange={(e) => setMinPremium(Number(e.target.value))}
@@ -630,6 +909,7 @@ export function FlowBoard({ initialData, dates, selectedDate, isExplicitDate = f
           {([
             ["time_ny", "Latest NY"],
             ["whale_score", "Whale Score"],
+            ["lead_rank", "Lead Rank"],
             ["trade_usd", "Trade $"],
             ["pct_ticker_prem", "Tk %"],
             ["print_oi_ratio", "Print/OI"],
@@ -680,7 +960,8 @@ export function FlowBoard({ initialData, dates, selectedDate, isExplicitDate = f
               Whale Prints Tape ({filteredAndSortedRows.length} shown)
             </span>
             <span className="font-mono text-[11px] text-dim">
-              Yellow outline = Unusual Alarm (W ≥ 6.3 directional call/put)
+              Yellow outline = Unusual Alarm (directional ASK lead, W ≥ 6.3). Hedge / overwrite / support /
+              vol-structure prints are capped at 5.5 and cannot alarm.
             </span>
           </div>
           <span className="font-mono text-[11px] text-dim">
@@ -744,6 +1025,14 @@ export function FlowBoard({ initialData, dates, selectedDate, isExplicitDate = f
                   const tradeCts = row.trade_contracts ?? row.largest_trade_contracts ?? 0;
                   const tradePx = row.trade_price ?? row.largest_trade_price;
                   const execType = row.exec_type ?? (row.multi_leg ? "MULTI-LEG" : "BLOCK");
+                  const sideConf = sideConfidenceNorm(row);
+                  const sideTitle =
+                    (row.side_confidence
+                      ? `Side confidence: ${sideConf}`
+                      : "Side confidence: inferred") +
+                    (row.quote_bid != null && row.quote_ask != null
+                      ? ` · quote ${row.quote_bid}/${row.quote_ask}`
+                      : "");
                   const rowCls = row._alarm
                     ? "transition-colors hover:bg-surface-hi/55 [&>td]:border-y [&>td]:border-[#facc15]/85 [&>td:first-child]:border-l-[3px] [&>td:first-child]:border-l-[#facc15] [&>td:last-child]:border-r [&>td:last-child]:border-r-[#facc15]/85"
                     : "transition-colors hover:bg-surface-hi/55";
@@ -755,16 +1044,25 @@ export function FlowBoard({ initialData, dates, selectedDate, isExplicitDate = f
                     >
                       <td className="num whitespace-nowrap px-3.5 py-2.5">
                         <span
+                          title={`Intent: ${row._category}${row._structure ? ` · structure: ${row._structure}` : ""} · hedge risk: ${row._hedgeRisk}`}
                           className={`inline-block min-w-[44px] border px-1.5 py-0.5 text-center text-[12px] font-semibold ${
                             row._alarm
                               ? "border-[#facc15] bg-bg text-[#facc15]"
-                              : row._w >= 6.0
+                              : row._lead
                               ? "border-amber/50 bg-amber-dim text-amber"
-                              : "border-border bg-bg text-secondary"
+                              : "border-border bg-bg text-dim"
                           }`}
                         >
                           {row._w.toFixed(1)}
                         </span>
+                        {row._lead && row.lead_rank != null && (
+                          <span
+                            className="ml-1.5 text-[10px] font-semibold text-amber"
+                            title="Directional lead rank"
+                          >
+                            #{row.lead_rank}
+                          </span>
+                        )}
                       </td>
                       <td className="num whitespace-nowrap px-3.5 py-2.5 text-secondary">
                         {row._timeNy && row._timeNy !== "-" ? row._timeNy : "—"}
@@ -815,18 +1113,33 @@ export function FlowBoard({ initialData, dates, selectedDate, isExplicitDate = f
                           {execType}
                         </span>
                       </td>
-                      <td className="px-3.5 py-2.5">
+                      <td className="whitespace-nowrap px-3.5 py-2.5">
                         {row.side ? (
-                          <span
-                            className={`px-2 py-0.5 text-[11px] font-semibold ${
-                              row.side === "ASK"
-                                ? "bg-up-dim text-up"
-                                : row.side === "BID"
-                                ? "bg-down-dim text-down"
-                                : "bg-surface-hi text-secondary"
-                            }`}
-                          >
-                            {row.side}
+                          <span className="inline-flex items-center gap-1" title={sideTitle}>
+                            <span
+                              className={`px-2 py-0.5 text-[11px] font-semibold ${
+                                row.side === "ASK"
+                                  ? "bg-up-dim text-up"
+                                  : row.side === "BID"
+                                  ? "bg-down-dim text-down"
+                                  : "bg-surface-hi text-secondary"
+                              }`}
+                            >
+                              {row.side}
+                            </span>
+                            {row.side_confidence && (
+                              <span
+                                className={`text-[10px] font-semibold ${
+                                  sideConf === "low"
+                                    ? "text-amber"
+                                    : sideConf === "medium"
+                                    ? "text-secondary"
+                                    : "text-dim"
+                                }`}
+                              >
+                                {sideConf === "high" ? "H" : sideConf === "medium" ? "M" : sideConf === "low" ? "L" : "?"}
+                              </span>
+                            )}
                           </span>
                         ) : (
                           <span className="text-dim">—</span>
@@ -868,6 +1181,40 @@ export function FlowBoard({ initialData, dates, selectedDate, isExplicitDate = f
                               ALARM
                             </span>
                           )}
+                          <span
+                            title={
+                              row._structure
+                                ? `Structure: ${row._structure} · hedge risk: ${row._hedgeRisk}`
+                                : `Intent: ${row._category}`
+                            }
+                            className={`px-1.5 py-0.5 text-[10px] font-semibold ${categoryBadgeClass(row._category)}`}
+                          >
+                            {FLOW_CATEGORY_LABEL[row._category] ?? row._category}
+                          </span>
+                          {row._structure && row._structure !== "mixed_or_unclear" && (
+                            <span
+                              title={`Structure guess: ${row._structure} · hedge risk: ${row._hedgeRisk}`}
+                              className="border border-border-hi bg-surface-hi px-1.5 py-0.5 text-[10px] text-secondary"
+                            >
+                              {structureLabel(row._structure)}
+                            </span>
+                          )}
+                          {row.opening_proxy === "high" && (
+                            <span
+                              title="Opening proxy: print size >= existing OI (proxy only, not confirmed OI delta)"
+                              className="border border-border-hi bg-surface-hi px-1.5 py-0.5 text-[10px] text-secondary"
+                            >
+                              OPEN?
+                            </span>
+                          )}
+                          {row.earnings_near && row.earnings_days_until != null && (
+                            <span
+                              title={`Earnings ${row.earnings_date ?? ""} (${row.earnings_days_until}d)`}
+                              className="border border-amber/40 bg-amber-dim px-1.5 py-0.5 text-[10px] text-amber"
+                            >
+                              EARN {row.earnings_days_until}d
+                            </span>
+                          )}
                           {row.ai_intent && (
                             <span
                               title={row.ai_note ?? ""}
@@ -892,6 +1239,14 @@ export function FlowBoard({ initialData, dates, selectedDate, isExplicitDate = f
                               NEAR≤2d
                             </span>
                           )}
+                          {row.is_new_this_scrape && (
+                            <span
+                              title="First seen in this scrape"
+                              className="border border-up/40 bg-up-dim px-1.5 py-0.5 text-[10px] text-up"
+                            >
+                              NEW
+                            </span>
+                          )}
                         </div>
                       </td>
                     </tr>
@@ -913,6 +1268,7 @@ export function FlowBoard({ initialData, dates, selectedDate, isExplicitDate = f
             <span className="mr-1 uppercase text-dim">Sort:</span>
             {([
               ["total_premium", "Total $"],
+              ["dir_net", "Dir Net"],
               ["call_premium_usd", "Call $"],
               ["put_premium_usd", "Put $"],
               ["ticker_pc_ratio", "P/C"],
@@ -960,6 +1316,12 @@ export function FlowBoard({ initialData, dates, selectedDate, isExplicitDate = f
                   </button>
                 </th>
                 <th className="px-3.5 py-2.5 text-right">
+                  <button type="button" onClick={() => toggleTickerSort("dir_net")} className="inline-flex items-center justify-end uppercase hover:text-ink">
+                    Dir Net <SortIndicator active={tickerSort === "dir_net"} dir={tickerDir} />
+                  </button>
+                </th>
+                <th className="px-3.5 py-2.5">Structure / Risk</th>
+                <th className="px-3.5 py-2.5 text-right">
                   <button type="button" onClick={() => toggleTickerSort("iv30")} className="inline-flex items-center justify-end uppercase hover:text-ink">
                     IV30 <SortIndicator active={tickerSort === "iv30"} dir={tickerDir} />
                   </button>
@@ -980,12 +1342,43 @@ export function FlowBoard({ initialData, dates, selectedDate, isExplicitDate = f
             <tbody className="divide-y divide-border/60">
               {filteredAndSortedTickers.map((tf) => {
                 const sv = tf.short_vol_pct ?? tf.finra_short_pct;
+                const digest = digestMap.get(tf.ticker.toUpperCase());
+                const earningsDays = tf.earnings_days_until ?? digest?.earnings_days_until;
+                const earningsNear = tf.earnings_near ?? digest?.earnings_near;
+                const digestStructure = digest?.structure_guess;
+                const structureTitle = digest
+                  ? [
+                      digest.structure_guess,
+                      `confidence: ${digest.structure_confidence}`,
+                      `hedge risk: ${digest.hedge_risk}`,
+                      `prints: ${digest.order_count} (ASK ${digest.ask_order_count})`,
+                      ...(digest.structures ?? [])
+                        .slice(0, 3)
+                        .map((s) => `${s.expiry} ${s.structure_guess} ${fmtUsd(s.total_usd)}`),
+                      ...(digest.notes ?? []),
+                    ].join(" | ")
+                  : "";
+                const dirNetTitle = digest
+                  ? `Long ${fmtUsd(digest.directional_long_premium_usd)} / Short ${fmtUsd(
+                      digest.directional_short_premium_usd
+                    )} / Hedge ${fmtUsd(digest.hedge_or_macro_premium_usd)} / Overwrite ${fmtUsd(
+                      digest.overwrite_premium_usd
+                    )} / Support ${fmtUsd(digest.support_premium_usd)}`
+                  : "";
                 return (
                   <tr key={tf.ticker} className="hover:bg-surface-hi/55">
                     <td className="px-3.5 py-2.5 font-semibold text-ink">
                       <button type="button" onClick={() => setSearch(tf.ticker)} className="hover:text-amber">
                         {tf.ticker}
                       </button>
+                      {earningsNear && earningsDays != null && (
+                        <span
+                          title={`Earnings ${tf.earnings_date ?? digest?.earnings_date ?? ""} (${earningsDays}d)`}
+                          className="ml-1.5 border border-amber/40 bg-amber-dim px-1 py-0.5 text-[9px] font-normal text-amber"
+                        >
+                          E-{earningsDays}d
+                        </span>
+                      )}
                     </td>
                     <td className="px-3.5 py-2.5 text-[11px] text-dim">
                       {tf.category === "index_etf" ? "ETF" : "STOCK"}
@@ -1001,6 +1394,38 @@ export function FlowBoard({ initialData, dates, selectedDate, isExplicitDate = f
                       }`}
                     >
                       {tf.ticker_pc_ratio.toFixed(2)}
+                    </td>
+                    <td
+                      title={dirNetTitle || undefined}
+                      className={`num whitespace-nowrap px-3.5 py-2.5 text-right font-semibold ${
+                        digest == null
+                          ? "text-dim"
+                          : digest.net_directional_premium_usd > 0
+                          ? "text-up"
+                          : digest.net_directional_premium_usd < 0
+                          ? "text-down"
+                          : "text-secondary"
+                      }`}
+                    >
+                      {digest != null ? fmtUsd(digest.net_directional_premium_usd) : "—"}
+                    </td>
+                    <td className="px-3.5 py-2.5">
+                      {digest && digestStructure ? (
+                        <span
+                          title={structureTitle}
+                          className={`inline-block px-1.5 py-0.5 text-[10px] font-semibold ${
+                            digest.hedge_risk === "high"
+                              ? "border border-down/40 bg-down-dim text-down"
+                              : digest.hedge_risk === "medium"
+                              ? "border border-amber/40 bg-amber-dim text-amber"
+                              : "border border-border-hi bg-surface-hi text-secondary"
+                          }`}
+                        >
+                          {structureLabel(digestStructure)}
+                        </span>
+                      ) : (
+                        <span className="text-dim">—</span>
+                      )}
                     </td>
                     <td className="num whitespace-nowrap px-3.5 py-2.5 text-right text-secondary">
                       {tf.iv30 != null ? `${tf.iv30}%` : "—"}

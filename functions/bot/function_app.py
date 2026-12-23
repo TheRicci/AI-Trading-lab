@@ -72,6 +72,16 @@ BOT_STARTING_CASH = float(os.environ.get("BOT_STARTING_CASH", "100000"))
 BOT_LLM_PROVIDER = os.environ.get("BOT_LLM_PROVIDER", "gemini")  # gemini | groq | groq_tavily
 BOT_LLM_MODEL = os.environ.get("BOT_LLM_MODEL", "gemini-3.6-flash")
 
+def _env_leverage_cap(default=3.0):
+    raw = os.environ.get("MAX_LEVERAGE", str(default))
+    try:
+        val = float(raw)
+    except (TypeError, ValueError):
+        return default
+    return min(10.0, max(1.0, val))
+
+MAX_LEVERAGE = _env_leverage_cap()
+
 FINNHUB_API_KEY = os.environ.get("FINNHUB_API_KEY")
 GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY")
 GROQ_API_KEY = os.environ.get("GROQ_API_KEY")
@@ -975,7 +985,7 @@ For each decision, choose:
 - `type`: The asset class — one of: `"stock"`, `"etf"`, `"crypto"`, `"forex"`, `"brazil"`. This tells the backend which price feed to use. Use `"crypto"` ONLY for actual cryptocurrencies. Use `"stock"` for all equities including foreign ones like NIO.
 - `position`: `"long"` or `"short"`. This represents the direction of the trade you want to enter (or the direction you were in when closing).
 - `cash_amount`: The absolute dollar amount of margin you want allocated to this position (e.g. 15000). To close an existing position entirely, use `0`. To resize, output the new total amount.
-- `leverage`: 1.0 (spot/no leverage) up to 10.0 (margin). Ignored when `cash_amount` is 0.
+- `leverage`: 1.0 (spot/no leverage) up to {MAX_LEVERAGE:g} (hard cap {MAX_LEVERAGE:g}x, strategy cap may be lower). Ignored when `cash_amount` is 0.
 - `reasoning`: A short sentence explaining why.
 
 CRITICAL INSTRUCTIONS:
@@ -1652,10 +1662,15 @@ def decide_and_trade(session: str) -> None:
             continue
 
         try:
-            leverage = float(decision.get("leverage", 1.0) or 1.0)
+            requested_leverage = float(decision.get("leverage", 1.0) or 1.0)
         except (ValueError, TypeError):
-            leverage = 1.0
-        leverage = max(1.0, min(10.0, leverage))
+            requested_leverage = 1.0
+        if requested_leverage > MAX_LEVERAGE:
+            logging.warning(
+                f"[{BOT_NAME}] Leverage {requested_leverage:g}x for {ticker} exceeds "
+                f"MAX_LEVERAGE {MAX_LEVERAGE:g}x; capping to {MAX_LEVERAGE:g}x."
+            )
+        leverage = max(1.0, min(MAX_LEVERAGE, requested_leverage))
 
         try:
             cash_amount = float(decision.get("cash_amount", 0.0) or 0.0)

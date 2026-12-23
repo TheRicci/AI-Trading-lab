@@ -129,7 +129,7 @@ const BOTS: BotDef[] = [
     sessions: [{ session: "close", utcTime: etToUtc(15, 30), etTime: "3:30 PM" }],
     color: botColorFor("close_qwen"),
   },
-  // ── AWS bots (America/New_York: open @ 10:00+ AM ET & close @ 3:30+ PM ET) ─
+  // ── AWS bots (America/New_York: open @ 10:10+ AM ET & close @ 3:36+ PM ET) ─
   {
     id: "fed_gemini",
     displayName: "Fed Gemini",
@@ -139,8 +139,8 @@ const BOTS: BotDef[] = [
     provider: "Google Gemini",
     cloud: "aws",
     sessions: [
-      { session: "open", utcTime: etToUtc(10, 0), etTime: "10:00 AM" },
-      { session: "close", utcTime: etToUtc(15, 30), etTime: "3:30 PM" },
+      { session: "open", utcTime: etToUtc(10, 10), etTime: "10:10 AM" },
+      { session: "close", utcTime: etToUtc(15, 36), etTime: "3:36 PM" },
     ],
     offsetMinutes: 0,
     color: botColorFor("fed_gemini"),
@@ -154,8 +154,8 @@ const BOTS: BotDef[] = [
     provider: "Groq + Tavily",
     cloud: "aws",
     sessions: [
-      { session: "open", utcTime: etToUtc(10, 0), etTime: "10:00 AM" },
-      { session: "close", utcTime: etToUtc(15, 30), etTime: "3:30 PM" },
+      { session: "open", utcTime: etToUtc(10, 10), etTime: "10:10 AM" },
+      { session: "close", utcTime: etToUtc(15, 36), etTime: "3:36 PM" },
     ],
     offsetMinutes: 0,
     color: botColorFor("fed_gptoss"),
@@ -169,8 +169,8 @@ const BOTS: BotDef[] = [
     provider: "Google Gemini",
     cloud: "aws",
     sessions: [
-      { session: "open", utcTime: etToUtc(10, 6), etTime: "10:06 AM" },
-      { session: "close", utcTime: etToUtc(15, 36), etTime: "3:36 PM" },
+      { session: "open", utcTime: etToUtc(10, 16), etTime: "10:16 AM" },
+      { session: "close", utcTime: etToUtc(15, 42), etTime: "3:42 PM" },
     ],
     offsetMinutes: 6,
     offsetReason: "Gemini quota stagger",
@@ -185,8 +185,8 @@ const BOTS: BotDef[] = [
     provider: "Groq + Tavily",
     cloud: "aws",
     sessions: [
-      { session: "open", utcTime: etToUtc(10, 0), etTime: "10:00 AM" },
-      { session: "close", utcTime: etToUtc(15, 30), etTime: "3:30 PM" },
+      { session: "open", utcTime: etToUtc(10, 10), etTime: "10:10 AM" },
+      { session: "close", utcTime: etToUtc(15, 36), etTime: "3:36 PM" },
     ],
     offsetMinutes: 0,
     color: botColorFor("flow_qwen"),
@@ -200,11 +200,11 @@ const BOTS: BotDef[] = [
     provider: "Groq + Tavily",
     cloud: "aws",
     sessions: [
-      { session: "open", utcTime: etToUtc(9, 40), etTime: "9:40 AM" },
+      { session: "open", utcTime: etToUtc(10, 12), etTime: "10:12 AM" },
       { session: "mid", utcTime: etToUtc(12, 48), etTime: "12:48 PM" },
-      { session: "close", utcTime: etToUtc(15, 50), etTime: "3:50 PM" },
+      { session: "close", utcTime: etToUtc(15, 48), etTime: "3:48 PM" },
     ],
-    offsetReason: "Solo 3×/day (no TPM overlap)",
+    offsetReason: "3×/day after flow scrapes (10:12 / 12:48 / 15:48 ET)",
     color: botColorFor("flow_short_gptoss"),
   },
   {
@@ -216,8 +216,8 @@ const BOTS: BotDef[] = [
     provider: "Google Gemini",
     cloud: "aws",
     sessions: [
-      { session: "open", utcTime: etToUtc(10, 12), etTime: "10:12 AM" },
-      { session: "close", utcTime: etToUtc(15, 42), etTime: "3:42 PM" },
+      { session: "open", utcTime: etToUtc(10, 22), etTime: "10:22 AM" },
+      { session: "close", utcTime: etToUtc(15, 48), etTime: "3:48 PM" },
     ],
     offsetMinutes: 12,
     offsetReason: "Gemini quota stagger",
@@ -232,11 +232,11 @@ const BOTS: BotDef[] = [
     provider: "Groq + Tavily",
     cloud: "aws",
     sessions: [
-      { session: "open", utcTime: etToUtc(10, 6), etTime: "10:06 AM" },
-      { session: "close", utcTime: etToUtc(15, 36), etTime: "3:36 PM" },
+      { session: "open", utcTime: etToUtc(10, 12), etTime: "10:12 AM" },
+      { session: "close", utcTime: etToUtc(15, 38), etTime: "3:38 PM" },
     ],
-    offsetMinutes: 6,
-    offsetReason: "Groq Qwen stagger (6m)",
+    offsetMinutes: 2,
+    offsetReason: "Groq GPT-OSS stagger (2m)",
     color: botColorFor("conf_gptoss"),
   },
   {
@@ -248,8 +248,8 @@ const BOTS: BotDef[] = [
     provider: "Groq + Tavily",
     cloud: "aws",
     sessions: [
-      { session: "open", utcTime: etToUtc(10, 6), etTime: "10:06 AM" },
-      { session: "close", utcTime: etToUtc(15, 36), etTime: "3:36 PM" },
+      { session: "open", utcTime: etToUtc(10, 16), etTime: "10:16 AM" },
+      { session: "close", utcTime: etToUtc(15, 42), etTime: "3:42 PM" },
     ],
     offsetMinutes: 6,
     offsetReason: "Groq Qwen stagger (6m)",
@@ -278,10 +278,11 @@ const SCRAPERS: ScraperDef[] = [
     displayName: "Flow Scraper",
     cloud: "aws",
     session: "scraper",
-    utcTimes: [`${etToUtc(9, 0)}–${etToUtc(16, 45)} (15m)`],
-    etTimes: ["9:00 AM–4:45 PM (15m)"],
+    utcTimes: [`${etToUtc(9, 5)}–${etToUtc(16, 50)} (15m)`],
+    etTimes: ["9:05 AM–4:50 PM ET (:05/:20/:35/:50)"],
     color: "#22d3ee",
-    description: "Scores unusual single-leg Whale Prints (0-10), Unusual Alarms (W >= 6.3), NetGEX & Call/Put Walls every 15m",
+    description:
+      "Runs every 15m at :05/:20/:35/:50 ET; first live write ~9:50 AM ET. Classifies directional leads vs hedges/macro, overwrites, support & multi-leg structures; only directional ASK leads can score >= 6.3 or alarm",
   },
 ];
 
@@ -607,20 +608,25 @@ export default function SchedulePage() {
                 );
               })}
               {sc.id === "flow_scraper" &&
-                [9, 10, 11, 12, 13, 14, 15, 16].map((h) => {
-                  const tUtc = etToUtc(h, 0);
-                  return (
-                    <div
-                      key={tUtc}
-                      className="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-1.5 h-1.5 rounded-sm border border-bg opacity-70"
-                      style={{ left: `${timelinePct(tUtc)}%`, backgroundColor: sc.color }}
-                      title={`Flow Scraper hourly marker — ${h}:00–${h}:45 ET (every 15m)`}
-                    />
-                  );
-                })}
+                [9, 10, 11, 12, 13, 14, 15, 16].flatMap((h) =>
+                  [5, 20, 35, 50].map((m) => {
+                    const tUtc = etToUtc(h, m);
+                    const hhmm = `${h}:${String(m).padStart(2, "0")}`;
+                    return (
+                      <div
+                        key={tUtc}
+                        className="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-1.5 h-1.5 rounded-sm border border-bg opacity-70"
+                        style={{ left: `${timelinePct(tUtc)}%`, backgroundColor: sc.color }}
+                        title={`Flow Scraper — ${hhmm} ET (:05/:20/:35/:50)`}
+                      />
+                    );
+                  })
+                )}
             </div>
             <div className="w-[110px] flex-shrink-0 text-right">
-              <span className="font-mono text-[9px] text-dim">×{sc.utcTimes.length} / day</span>
+              <span className="font-mono text-[9px] text-dim">
+                {sc.id === "flow_scraper" ? "32× / day · 15m" : `×${sc.utcTimes.length} / day`}
+              </span>
             </div>
           </motion.div>
         ))}
@@ -678,7 +684,7 @@ export default function SchedulePage() {
           </div>
           <div>
             <p className="font-mono text-[9px] text-orange-400 uppercase tracking-widest mb-1">AWS Lambda + EventBridge</p>
-            <p>All AWS schedules use DST-aware <code className="font-mono bg-surface-hi px-1 rounded text-xs">America/New_York</code> rules: standard Fed/Flow/Confluence bots run at 10:00+ AM and 3:30+ PM ET (Gemini +0/+6/+12m, Groq conf +2m), while <code className="font-mono bg-surface-hi px-1 rounded text-xs">flow_short_gptoss</code> runs solo 3×/day (9:40 AM, 12:48 PM, 3:50 PM ET). Fed Scraper fires 10m ahead of both main bot windows (9:50 AM &amp; 3:20 PM ET).</p>
+            <p>All AWS schedules use DST-aware <code className="font-mono bg-surface-hi px-1 rounded text-xs">America/New_York</code> rules: Fed/Flow/Confluence bots run at 10:10+ AM and 3:36+ PM ET (Gemini +0/+6/+12m, Groq conf +2m/+6m), while <code className="font-mono bg-surface-hi px-1 rounded text-xs">flow_short_gptoss</code> runs 3×/day (10:12 AM, 12:48 PM, 3:48 PM ET). Flow Scraper runs every 15m at :05/:20/:35/:50 ET (9:05 AM–4:50 PM; first live write ~9:50 AM). Fed Scraper fires 10m ahead of both main bot windows (9:50 AM &amp; 3:20 PM ET).</p>
           </div>
           <div>
             <p className="font-mono text-[9px] text-purple-400 uppercase tracking-widest mb-1">Analysis Report</p>
@@ -686,7 +692,7 @@ export default function SchedulePage() {
           </div>
           <div>
             <p className="font-mono text-[9px] text-secondary uppercase tracking-widest mb-1">DST Note</p>
-            <p>All scheduler crons run in fixed UTC. Azure timers target EDT (13:30 / 19:30 UTC) and shift by 1 hour in EST (Nov–Mar). AWS morning runs at 15:20+ UTC (10:20 AM EST / 11:20 AM EDT) ensure live quotes and options flow are active year-round.</p>
+            <p>Azure timers run in fixed UTC (13:30 / 19:30 UTC = 10:00 AM / 3:30 PM EDT, or 9:00 AM / 2:30 PM EST). AWS EventBridge schedules are DST-aware <code className="font-mono bg-surface-hi px-1 rounded text-xs">America/New_York</code>, so 10:10+ AM / 3:36+ PM ET trigger times hold year-round across both DST and standard time.</p>
           </div>
         </div>
       </section>
