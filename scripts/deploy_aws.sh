@@ -45,7 +45,12 @@ for func in "${FUNCTIONS[@]}"; do
             --quiet --upgrade
     fi
 
-    # Copy function code (overwrite any same-named files from deps)
+    # Copy shared helper modules (if any) into package root
+    if [ -d "$FUNCTIONS_DIR/shared" ]; then
+        find "$FUNCTIONS_DIR/shared" -maxdepth 1 -type f -name "*.py" -exec cp {} "$pkg_dir/" \;
+    fi
+
+    # Copy function code (overwrite any same-named files from deps/shared)
     find "$func_dir" -maxdepth 1 -type f -exec cp {} "$pkg_dir/" \;
 
     rm -f "$zip_path"

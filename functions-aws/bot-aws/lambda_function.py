@@ -23,6 +23,11 @@ import boto3
 import requests
 from azure.cosmos import CosmosClient
 
+try:
+    from macro_features import format_macro_context
+except ImportError:
+    format_macro_context = None
+
 logger = logging.getLogger()
 logger.setLevel(logging.INFO)
 
@@ -1576,6 +1581,8 @@ def _execute_ticker_decision(
 def _build_signal_context():
     """Read pre-scraped S3 signals and format concisely for LLM prompt injection."""
     signal_context = ""
+    fed_data = None
+    flow_data = None
     bot_lower = BOT_NAME.lower()
     is_groq = (
         BOT_LLM_PROVIDER in ("groq", "groq_tavily")
@@ -1861,6 +1868,23 @@ def _build_signal_context():
             if flow_data.get("tavily_flow_intel"):
                 for ti in flow_data["tavily_flow_intel"][:2]:
                     signal_context += f"Flow Intel: {ti.get('summary', '')[:250]}\n"
+
+    # Shared Macro & Volatility Regime context (fresher of flow_data / fed_data)
+    if format_macro_context is not None:
+        macro_candidates = []
+        if flow_data and flow_data.get("macro_context"):
+            macro_candidates.append(flow_data["macro_context"])
+        if fed_data and fed_data.get("macro_context"):
+            macro_candidates.append(fed_data["macro_context"])
+        if not macro_candidates and fed_data is None:
+            fallback_fed = read_signal("fed")
+            if fallback_fed and fallback_fed.get("macro_context"):
+                macro_candidates.append(fallback_fed["macro_context"])
+        if macro_candidates:
+            best_macro = max(macro_candidates, key=lambda mc: mc.get("as_of", ""))
+            macro_block = format_macro_context(best_macro, is_groq=is_groq)
+            if macro_block:
+                signal_context = macro_block + signal_context
 
     return signal_context
 

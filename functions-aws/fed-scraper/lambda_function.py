@@ -17,6 +17,11 @@ import boto3
 import requests
 from botocore.exceptions import ClientError
 
+try:
+    from macro_features import fetch_macro_snapshot
+except ImportError:
+    fetch_macro_snapshot = None
+
 logger = logging.getLogger()
 logger.setLevel(logging.INFO)
 
@@ -77,18 +82,29 @@ def lambda_handler(event, context):
     tavily_results = run_tavily_searches()
 
     existing = load_existing_from_s3()
-    signal = build_signal(speeches, fj_headlines, tavily_results, existing=existing)
+    macro_context = None
+    if fetch_macro_snapshot is not None:
+        try:
+            macro_context = fetch_macro_snapshot()
+        except Exception as e:
+            logger.warning(f"Macro snapshot fetch failed (non-fatal): {e}")
+    if not macro_context:
+        macro_context = existing.get("macro_context")
+
+    signal = build_signal(speeches, fj_headlines, tavily_results, existing=existing, macro_context=macro_context)
     key = write_to_s3(signal)
     logger.info(
         f"Fed signal written to s3://{S3_BUCKET}/{key} — "
         f"{len(signal['speeches'])} speeches, "
         f"{len(signal['financialjuice_headlines'])} FJ headlines, "
-        f"{len(tavily_results)} tavily results"
+        f"{len(tavily_results)} tavily results, "
+        f"macro={'yes' if macro_context else 'no'}"
     )
     return {"statusCode": 200, "body": json.dumps({
         "scraped_speeches": len(signal["speeches"]),
         "financialjuice_headlines": len(signal["financialjuice_headlines"]),
         "tavily_results": len(tavily_results),
+        "has_macro_context": bool(macro_context),
         "s3_key": key,
     })}
 
@@ -308,7 +324,7 @@ def _dedupe_lines(new_lines, old_lines):
     return merged[:50]
 
 
-def build_signal(speeches, fj_headlines, tavily_results, existing=None):
+def build_signal(speeches, fj_headlines, tavily_results, existing=None, macro_context=None):
     now = datetime.now(timezone.utc)
     existing = existing or {}
 
@@ -326,7 +342,7 @@ def build_signal(speeches, fj_headlines, tavily_results, existing=None):
         if m.lower() in all_text.lower() or re.search(rf"\b{re.escape(last)}\b", all_text, re.IGNORECASE):
             mentioned.append(m)
 
-    return {
+    payload = {
         "date": now.strftime("%Y-%m-%d"),
         "scraped_at": now.strftime("%Y-%m-%dT%H:%M:%SZ"),
         "speeches": merged_speeches,
@@ -337,6 +353,9 @@ def build_signal(speeches, fj_headlines, tavily_results, existing=None):
         "financialjuice_headlines": merged_fj,
         "members_mentioned": sorted(set(mentioned)),
     }
+    if macro_context:
+        payload["macro_context"] = macro_context
+    return payload
 
 
 def _today_s3_key():
