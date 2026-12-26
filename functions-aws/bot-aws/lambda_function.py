@@ -1882,7 +1882,13 @@ def _build_signal_context():
                 macro_candidates.append(fallback_fed["macro_context"])
         if macro_candidates:
             best_macro = max(macro_candidates, key=lambda mc: mc.get("as_of", ""))
-            macro_block = format_macro_context(best_macro, is_groq=is_groq)
+            lead_tickers = []
+            if flow_data:
+                lead_tickers = list(dict.fromkeys(
+                    [d.get("ticker") for d in (flow_data.get("flow_digest") or []) if d.get("ticker")]
+                    + [t.get("ticker") for t in (flow_data.get("ticker_flow") or []) if t.get("ticker")]
+                ))
+            macro_block = format_macro_context(best_macro, is_groq=is_groq, tickers=lead_tickers)
             if macro_block:
                 signal_context = macro_block + signal_context
 

@@ -963,8 +963,75 @@ def compute_nav(portfolio: dict, quote_cache: dict | None = None):
 
 # ---------- Decision + execution ----------
 
+def _load_macro_context_block() -> str:
+    """Read latest compact MacroSignals doc from Cosmos DB (non-fatal)."""
+    try:
+        macro_c = database.get_container_client("MacroSignals")
+        rows = list(macro_c.query_items(
+            "SELECT TOP 1 * FROM c ORDER BY c.as_of DESC",
+            enable_cross_partition_query=True,
+        ))
+        if not rows:
+            return ""
+        mc = rows[0]
+        m = mc.get("macro") or {}
+        if not m:
+            return ""
+        def _fp(v):
+            return "n/a" if v is None else f"{'+' if v > 0 else ''}{v:.1f}%"
+        def _fb(v):
+            return "n/a" if v is None else f"{'+' if v > 0 else ''}{v:.0f}bp"
+        lines = [f"\n\n=== MACRO & VOLATILITY REGIME ===\nAs Of: {mc.get('as_of', 'unknown')}"]
+        vix = m.get("vix") or {}
+        vix3m = m.get("vix3m") or {}
+        ratio = mc.get("vix_vix3m_ratio")
+        regime = mc.get("vix_regime", "unknown")
+        vol_parts = []
+        if vix.get("last_close") is not None:
+            vol_parts.append(f"VIX={vix['last_close']:.1f} ({_fp(vix.get('ret_1d_pct'))} 1d)")
+        if vix3m.get("last_close") is not None:
+            vol_parts.append(f"VIX3M={vix3m['last_close']:.1f}")
+        if ratio is not None:
+            vol_parts.append(f"VIX/VIX3M={ratio:.2f} [{regime}]")
+        if mc.get("hyg_lqd_5d_diff_pct") is not None:
+            vol_parts.append(f"HYG-LQD 5d={_fp(mc['hyg_lqd_5d_diff_pct'])}")
+        if vol_parts:
+            lines.append("Vol/Credit: " + " | ".join(vol_parts))
+        rate_parts = []
+        for k, lbl in (("us3m", "3M"), ("us5y", "5Y"), ("us10y", "10Y")):
+            r = m.get(k) or {}
+            if r.get("last_close") is not None:
+                rate_parts.append(f"{lbl}={r['last_close']:.2f}% ({_fb(r.get('chg_5d_bps'))} 5d)")
+        if mc.get("curve_10y_3m_bps") is not None:
+            rate_parts.append(f"10Y-3M={mc['curve_10y_3m_bps']:+.0f}bp")
+        if rate_parts:
+            lines.append("Rates: " + " | ".join(rate_parts))
+        fx_parts = []
+        for k, lbl in (("dxy", "DXY"), ("wti", "WTI"), ("gold", "Gold")):
+            x = m.get(k) or {}
+            if x.get("last_close") is not None:
+                fx_parts.append(f"{lbl}={x['last_close']:.1f} (1d {_fp(x.get('ret_1d_pct'))}, 5d {_fp(x.get('ret_5d_pct'))})")
+        if fx_parts:
+            lines.append("FX/Cmdty: " + " | ".join(fx_parts))
+        trend_parts = []
+        for k, lbl in (("spy", "SPY"), ("qqq", "QQQ"), ("tlt", "TLT"), ("shy", "SHY")):
+            b = m.get(k) or {}
+            if b.get("last_close") is not None:
+                trend_parts.append(
+                    f"{lbl} {_fp(b.get('ret_1d_pct'))}/1d {_fp(b.get('ret_5d_pct'))}/5d "
+                    f"vsSMA20={_fp(b.get('dist_sma20_pct'))} RSI={b.get('rsi_14') or '?'}"
+                )
+        if trend_parts:
+            lines.append("Trend: " + " | ".join(trend_parts))
+        return "\n".join(lines) + "\n"
+    except Exception as e:
+        logging.warning(f"[{BOT_NAME}] MacroSignals read failed (non-fatal): {e}")
+        return ""
+
+
 def ask_llm_for_decision(portfolio_snapshot: dict, session: str) -> list:
-    prompt = f"""{BOT_STRATEGY_PROMPT}
+    macro_block = _load_macro_context_block()
+    prompt = f"""{BOT_STRATEGY_PROMPT}{macro_block}
 
 Use live web search to independently find the assets, news, filings, earnings, macro events, price history, technical levels, and metrics you need.
 
