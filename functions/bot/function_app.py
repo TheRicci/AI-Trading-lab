@@ -330,6 +330,50 @@ TAVILY_EXCLUDE_DOMAINS = [
 ]
 
 
+def _compute_days_held(opened_at, now_dt=None):
+    """Return elapsed days since ISO UTC openedAt timestamp, or None."""
+    if not opened_at:
+        return None
+    try:
+        dt = datetime.datetime.fromisoformat(str(opened_at).replace("Z", "+00:00"))
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=datetime.timezone.utc)
+        ref = now_dt or datetime.datetime.now(datetime.timezone.utc)
+        return round(max(0.0, (ref - dt).total_seconds() / 86400.0), 1)
+    except Exception:
+        return None
+
+
+_CURRENT_TAVILY_ROLE = "default"
+_service_usage_container = None
+
+
+def _record_service_usage(service: str, cloud: str, key_role: str, count: int = 1) -> None:
+    """Best-effort centralized monthly usage counter in Cosmos ServiceUsage."""
+    global _service_usage_container
+    try:
+        if _service_usage_container is None:
+            from azure.cosmos import PartitionKey
+            _service_usage_container = database.create_container_if_not_exists(
+                id="ServiceUsage",
+                partition_key=PartitionKey(path="/month"),
+            )
+        month = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m")
+        doc_id = f"{service}-{cloud}-{key_role}-{month}"
+        try:
+            doc = _service_usage_container.read_item(item=doc_id, partition_key=month)
+        except Exception:
+            doc = {"id": doc_id, "month": month, "service": service, "cloud": cloud, "keyRole": key_role, "used": 0, "byBot": {}}
+        doc["used"] = int(doc.get("used", 0)) + int(count)
+        by_bot = doc.get("byBot") or {}
+        by_bot[BOT_NAME] = int(by_bot.get(BOT_NAME, 0)) + int(count)
+        doc["byBot"] = by_bot
+        doc["updatedAt"] = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        _service_usage_container.upsert_item(doc)
+    except Exception as e:
+        logging.warning(f"[{BOT_NAME}] ServiceUsage update failed (non-fatal): {e}")
+
+
 def search_tavily(query: str) -> str:
     if not CURRENT_TAVILY_KEY:
         return "Error: TAVILY_API_KEY not configured."
@@ -337,6 +381,7 @@ def search_tavily(query: str) -> str:
         logging.warning(f"[{BOT_NAME}] Tavily monthly limit reached; skipping search: {BUDGET.status()}")
         return "Search skipped: monthly Tavily budget exhausted."
     BUDGET.spend(1)
+    _record_service_usage("tavily", "azure", _CURRENT_TAVILY_ROLE, 1)
     url = "https://api.tavily.com/search"
     body = {
         "api_key": CURRENT_TAVILY_KEY,
@@ -912,7 +957,7 @@ def build_portfolio_snapshot(portfolio: dict) -> tuple[dict, dict]:
         total_value     += position_equity
         total_margin_used += margin_used
 
-        positions.append({
+        pos_entry = {
             "ticker":        ticker,
             "side":          "long" if shares > 0 else "short",
             "shares":        shares,
@@ -921,7 +966,13 @@ def build_portfolio_snapshot(portfolio: dict) -> tuple[dict, dict]:
             "marginUsed":    round(margin_used, 2),
             "unrealizedPnl": round(unreal_pnl, 2),
             "positionEquity": round(position_equity, 2),
-        })
+        }
+        if pos_meta.get("openedAt"):
+            pos_entry["openedAt"] = pos_meta["openedAt"]
+            dh = _compute_days_held(pos_meta["openedAt"])
+            if dh is not None:
+                pos_entry["daysHeld"] = dh
+        positions.append(pos_entry)
 
     snapshot = {
         "freeCash":                 round(free_cash, 2),
@@ -1612,15 +1663,19 @@ def decide_and_trade(session: str) -> None:
         logging.info(f"[{BOT_NAME}] {today} is a NYSE holiday — skipping {session} session.")
         return
 
-    global CURRENT_TAVILY_KEY
+    global CURRENT_TAVILY_KEY, _CURRENT_TAVILY_ROLE
     if os.environ.get("TAVILY_API_KEY"):
         CURRENT_TAVILY_KEY = os.environ.get("TAVILY_API_KEY")
+        _CURRENT_TAVILY_ROLE = "override"
     elif session == "open":
         CURRENT_TAVILY_KEY = os.environ.get("TAVILY_OPEN_API_KEY")
+        _CURRENT_TAVILY_ROLE = "open"
     elif session == "close":
         CURRENT_TAVILY_KEY = os.environ.get("TAVILY_CLOSE_API_KEY")
+        _CURRENT_TAVILY_ROLE = "close"
     else:
         CURRENT_TAVILY_KEY = os.environ.get("TAVILY_OPEN_API_KEY") or os.environ.get("TAVILY_CLOSE_API_KEY")
+        _CURRENT_TAVILY_ROLE = "open" if os.environ.get("TAVILY_OPEN_API_KEY") else "close"
 
     portfolio = get_portfolio()
     # Idempotency key: each bot reviews a session at most once per day.
