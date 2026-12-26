@@ -96,6 +96,7 @@ variable "bots" {
     flow_dte_max             = optional(number, null)
     max_leverage             = optional(number, 3.0)
     max_positions            = optional(number, 4)
+    use_specialist_brief     = optional(bool, false)
   }))
 
   default = {
@@ -126,6 +127,7 @@ variable "bots" {
       schedule_offset_minutes  = 0  # fed_gemini fires first at 10:10 / 15:36 ET
       max_leverage             = 1.5
       max_positions            = 3
+      use_specialist_brief     = true
     }
     fed_gptoss = {
       strategy_prompt = <<-EOT
@@ -179,6 +181,7 @@ variable "bots" {
       schedule_offset_minutes  = 6  # flow_gemini fires at 10:16 / 15:42 ET (6 min after fed_gemini)
       max_leverage             = 1.5
       max_positions            = 4
+      use_specialist_brief     = true
     }
     flow_qwen = {
       strategy_prompt = <<-EOT
@@ -261,6 +264,7 @@ variable "bots" {
       schedule_offset_minutes  = 12  # conf_gemini fires at 10:22 / 15:48 ET (12 min after fed_gemini)
       max_leverage             = 2.0
       max_positions            = 2
+      use_specialist_brief     = true
     }
     conf_gptoss = {
       strategy_prompt = <<-EOT

@@ -28,6 +28,12 @@ try:
 except ImportError:
     format_macro_context = None
 
+try:
+    from specialists import format_fed_brief, format_flow_brief
+except ImportError:
+    format_fed_brief = None
+    format_flow_brief = None
+
 logger = logging.getLogger()
 logger.setLevel(logging.INFO)
 
@@ -54,6 +60,8 @@ try:
     BOT_MAX_POSITIONS = max(1, int(os.environ.get("BOT_MAX_POSITIONS", "4")))
 except (TypeError, ValueError):
     BOT_MAX_POSITIONS = 4
+USE_SPECIALIST_BRIEF = os.environ.get("USE_SPECIALIST_BRIEF", "false").strip().lower() in ("1", "true", "yes")
+BRIEF_VERSION = "specialist_v1" if USE_SPECIALIST_BRIEF else "raw"
 _LAST_USED_MODEL = BOT_LLM_MODEL
 
 FINNHUB_API_KEY = os.environ.get("FINNHUB_API_KEY")
@@ -136,6 +144,57 @@ def _get_trade_history(ticker=None, limit=5):
     return json.dumps(out, separators=(",", ":"))[:1400]
 
 
+def _get_flow_detail(ticker):
+    """On-demand drill-down for one ticker's raw prints, digest, and technicals."""
+    tk = (ticker or "").strip().upper()
+    if not tk:
+        return "Provide a ticker symbol."
+    flow_data = read_signal("flow")
+    if not flow_data:
+        return "No flow signal available today."
+    digest = next((d for d in (flow_data.get("flow_digest") or []) if (d.get("ticker") or "").upper() == tk), None)
+    prints = [
+        {
+            "t": (r.get("timestamp_ny") or "")[-12:],
+            "type": r.get("type"),
+            "strike": r.get("strike"),
+            "dte": r.get("dte"),
+            "usd": r.get("trade_usd"),
+            "exec": r.get("exec_type"),
+            "side": r.get("side"),
+            "conf": r.get("side_confidence"),
+            "tag": r.get("det_tag"),
+            "w": r.get("whale_score"),
+            "struct": r.get("structure_guess"),
+        }
+        for r in (flow_data.get("flow_feed") or [])
+        if (r.get("ticker") or "").upper() == tk and r.get("exec_type") != "MULTI-LEG"
+    ]
+    prints.sort(key=lambda x: float(x.get("usd") or 0), reverse=True)
+    tech = ((flow_data.get("macro_context") or {}).get("ticker_technicals") or {}).get(tk)
+    out = {"ticker": tk, "digest": digest, "technicals": tech, "top_prints": prints[:8]}
+    return json.dumps(out, separators=(",", ":"))[:1600]
+
+
+def _get_fed_detail(topic):
+    """On-demand drill-down for matching Fed speeches and headlines."""
+    q = (topic or "").strip().lower()
+    fed_data = read_signal("fed")
+    if not fed_data:
+        return "No Fed signal available today."
+    speeches = [
+        {"speaker": s.get("speaker"), "date": s.get("date"), "title": s.get("title"), "excerpt": (s.get("excerpt") or "")[:360]}
+        for s in (fed_data.get("speeches") or [])
+        if not q or q in (s.get("speaker") or "").lower() or q in (s.get("title") or "").lower() or q in (s.get("excerpt") or "").lower()
+    ]
+    headlines = [
+        h for h in (fed_data.get("financialjuice_headlines") or [])
+        if not q or q in str(h).lower()
+    ]
+    out = {"topic": topic or "all", "speeches": speeches[:3], "headlines": headlines[:8]}
+    return json.dumps(out, separators=(",", ":"))[:1600]
+
+
 def _run_tool(name, args):
     args = args if isinstance(args, dict) else {}
     if name == "web_search":
@@ -143,6 +202,10 @@ def _run_tool(name, args):
         return search_tavily(q) if q else "No usable query."
     if name == "get_trade_history":
         return _get_trade_history(ticker=args.get("ticker"), limit=args.get("limit", 5))
+    if name == "get_flow_detail":
+        return _get_flow_detail(args.get("ticker"))
+    if name == "get_fed_detail":
+        return _get_fed_detail(args.get("topic"))
     return f"Unknown tool: {name}"
 
 def _ensure_cosmos():
@@ -588,6 +651,23 @@ def call_gemini(prompt):
                 },
             },
         },
+        {
+            "name": "get_flow_detail",
+            "description": "Inspect top raw single-leg options prints, structure digest, and technicals for ONE ticker.",
+            "parameters": {
+                "type": "object",
+                "properties": {"ticker": {"type": "string", "description": "Ticker symbol (e.g. NVDA)."}},
+                "required": ["ticker"],
+            },
+        },
+        {
+            "name": "get_fed_detail",
+            "description": "Inspect matching raw Fed speech excerpts and headlines for ONE speaker or topic.",
+            "parameters": {
+                "type": "object",
+                "properties": {"topic": {"type": "string", "description": "Speaker surname or topic keyword (e.g. Warsh, QT)."}},
+            },
+        },
     ]}]
 
     # Model-first, key-second: exhaust all keys on the top model before stepping down.
@@ -786,6 +866,23 @@ def call_groq_with_tavily(prompt, max_turns=3):
                     "ticker": {"type": "string", "description": "Optional ticker filter (e.g. NVDA)."},
                     "limit": {"type": "integer", "description": "Max recent trades (1-8, default 5)."},
                 },
+            },
+        }},
+        {"type": "function", "function": {
+            "name": "get_flow_detail",
+            "description": "Inspect top raw single-leg options prints, structure digest, and technicals for ONE ticker.",
+            "parameters": {
+                "type": "object",
+                "properties": {"ticker": {"type": "string", "description": "Ticker symbol (e.g. NVDA)."}},
+                "required": ["ticker"],
+            },
+        }},
+        {"type": "function", "function": {
+            "name": "get_fed_detail",
+            "description": "Inspect matching raw Fed speech excerpts and headlines for ONE speaker or topic.",
+            "parameters": {
+                "type": "object",
+                "properties": {"topic": {"type": "string", "description": "Speaker surname or topic keyword (e.g. Warsh, QT)."}},
             },
         }},
     ]
@@ -1321,6 +1418,7 @@ def _build_trade_record(
         "llmProvider": llm_provider,
         "llmModel": llm_model,
         "usedModel": _LAST_USED_MODEL or llm_model,
+        "briefVersion": BRIEF_VERSION,
         "ticker": ticker,
         "assetType": asset_type or None,
         "action": action,
@@ -1651,6 +1749,8 @@ def _build_signal_context():
         fed_data = read_signal("fed")
         if fed_data:
             signal_context += "\n\n=== FEDERAL RESERVE SIGNAL DATA (Forward Policy & Speeches) ===\n"
+            if USE_SPECIALIST_BRIEF and format_fed_brief is not None and fed_data.get("fed_brief"):
+                signal_context += format_fed_brief(fed_data["fed_brief"])
             signal_context += f"Date: {fed_data.get('date', 'unknown')}\n"
             if fed_data.get("tavily_summaries"):
                 signal_context += "1) Market Pricing Baseline & Balance Sheet (QE/QT):\n"
@@ -1687,6 +1787,8 @@ def _build_signal_context():
             )
         else:
             signal_context += "\n\n=== OPTIONS FLOW SIGNAL DATA (Directional Leads + Hedge/Structure Context) ===\n"
+            if USE_SPECIALIST_BRIEF and format_flow_brief is not None and flow_data.get("flow_brief"):
+                signal_context += format_flow_brief(flow_data["flow_brief"])
             as_of = flow_data.get("data_as_of_ny") or flow_data.get("scraped_at") or "unknown"
             age_min = _signal_age_minutes(flow_data.get("scraped_at"))
             age_s = f"{age_min} min" if age_min is not None else "unknown"

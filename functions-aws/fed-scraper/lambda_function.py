@@ -22,11 +22,17 @@ try:
 except ImportError:
     fetch_macro_snapshot = None
 
+try:
+    from specialists import build_fed_brief
+except ImportError:
+    build_fed_brief = None
+
 logger = logging.getLogger()
 logger.setLevel(logging.INFO)
 
 S3_BUCKET = os.environ.get("S3_SIGNAL_BUCKET", "")
 TAVILY_KEY = os.environ.get("TAVILY_RESEARCH_API_KEY", "")
+GROQ_API_KEY = os.environ.get("GROQ_API_KEY", "")
 
 # All 19 FOMC participants (7 Board of Governors + 12 Regional Fed Presidents)
 # Update at the start of each calendar year or on leadership changes.
@@ -92,19 +98,32 @@ def lambda_handler(event, context):
         macro_context = existing.get("macro_context")
 
     signal = build_signal(speeches, fj_headlines, tavily_results, existing=existing, macro_context=macro_context)
+    fed_brief = None
+    if build_fed_brief is not None and GROQ_API_KEY:
+        try:
+            fed_brief = build_fed_brief(signal, GROQ_API_KEY)
+        except Exception as e:
+            logger.warning(f"Fed specialist brief failed (non-fatal): {e}")
+    if fed_brief:
+        signal["fed_brief"] = fed_brief
+    elif existing.get("fed_brief"):
+        signal["fed_brief"] = existing["fed_brief"]
+
     key = write_to_s3(signal)
     logger.info(
         f"Fed signal written to s3://{S3_BUCKET}/{key} — "
         f"{len(signal['speeches'])} speeches, "
         f"{len(signal['financialjuice_headlines'])} FJ headlines, "
         f"{len(tavily_results)} tavily results, "
-        f"macro={'yes' if macro_context else 'no'}"
+        f"macro={'yes' if macro_context else 'no'}, "
+        f"fed_brief={'yes' if signal.get('fed_brief') else 'no'}"
     )
     return {"statusCode": 200, "body": json.dumps({
         "scraped_speeches": len(signal["speeches"]),
         "financialjuice_headlines": len(signal["financialjuice_headlines"]),
         "tavily_results": len(tavily_results),
         "has_macro_context": bool(macro_context),
+        "has_fed_brief": bool(signal.get("fed_brief")),
         "s3_key": key,
     })}
 

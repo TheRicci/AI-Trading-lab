@@ -41,6 +41,7 @@ resource "aws_lambda_function" "bot" {
       FLOW_DTE_MAX             = each.value.flow_dte_max != null ? tostring(each.value.flow_dte_max) : ""
       MAX_LEVERAGE             = tostring(each.value.max_leverage)
       BOT_MAX_POSITIONS        = tostring(each.value.max_positions)
+      USE_SPECIALIST_BRIEF     = each.value.use_specialist_brief ? "true" : "false"
     }
   }
 }
@@ -62,6 +63,7 @@ resource "aws_lambda_function" "fed_scraper" {
       TAVILY_RESEARCH_API_KEY = var.tavily_research_api_key
       FINNHUB_API_KEY         = var.finnhub_api_key
       S3_SIGNAL_BUCKET        = aws_s3_bucket.signals.id
+      GROQ_API_KEY            = var.groq_api_key
     }
   }
 }
