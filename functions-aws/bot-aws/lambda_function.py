@@ -50,6 +50,10 @@ def _env_leverage_cap(default=3.0):
 
 
 MAX_LEVERAGE = _env_leverage_cap()
+try:
+    BOT_MAX_POSITIONS = max(1, int(os.environ.get("BOT_MAX_POSITIONS", "4")))
+except (TypeError, ValueError):
+    BOT_MAX_POSITIONS = 4
 _LAST_USED_MODEL = BOT_LLM_MODEL
 
 FINNHUB_API_KEY = os.environ.get("FINNHUB_API_KEY")
@@ -1969,20 +1973,21 @@ This is your complete portfolio marked to live prices:
 
 Trigger: market {session} (a scheduled review)
 
-Choose deliberate portfolio adjustments. Output up to 5 decisions.
+Choose deliberate portfolio adjustments. Output up to {BOT_MAX_POSITIONS} decisions (max {BOT_MAX_POSITIONS} open positions).
 For each: ticker, type ("stock"/"etf"/"crypto"/"forex"/"brazil"), position ("long"/"short"),
-cash_amount (margin to allocate; 0 to close), leverage (1.0 to {MAX_LEVERAGE:g}; hard cap {MAX_LEVERAGE:g}x, strategy prompt cap may be lower), reasoning.
+cash_amount (margin to allocate; 0 to close), leverage (1.0 to {MAX_LEVERAGE:g}x),
+reasoning (format: "Thesis | Key signal | Macro/Trend | Invalidation").
 
 Holding is implicit — omit tickers you want to keep (return [] to hold all current positions unchanged, or remain idle if in cash).
-"No new signal" / "do not enter" applies ONLY to opening NEW trades — NEVER close an open position just because today's news/flow is quiet. Close (cash_amount: 0) or adjust an open position only if its original thesis invalidated, reversed, or reached your target/horizon.
-One active position per ticker: you can hold only one position per ticker (either spot OR leveraged, long OR short). To add to or reduce an existing position, output the new total `cash_amount` with the SAME `position` and `leverage`. If you output a different `position` or `leverage` for an already-held ticker, the existing position is closed first and replaced.
+"No new signal" applies ONLY to opening NEW trades — never close an open position just because today is quiet. Close (cash_amount: 0) only if its thesis invalidated, reversed, or reached target/horizon.
+One active position per ticker: to add/reduce, output the new total `cash_amount` with the SAME `position` and `leverage`. Changing `position` or `leverage` closes and replaces it.
 List closes first.
 
 Respond with ONLY a JSON array. Start with [ and end with ].
 Example:
 [
-  {{"ticker": "SPY", "type": "etf", "position": "long", "cash_amount": 0, "leverage": 1.0, "reasoning": "Exiting."}},
-  {{"ticker": "NVDA", "type": "stock", "position": "long", "cash_amount": 25000, "leverage": 1.0, "reasoning": "Strong catalyst."}}
+  {{"ticker": "SPY", "type": "etf", "position": "long", "cash_amount": 0, "leverage": 1.0, "reasoning": "Exit | Original thesis invalidated | SPY below SMA20 | n/a"}},
+  {{"ticker": "NVDA", "type": "stock", "position": "long", "cash_amount": 25000, "leverage": 1.5, "reasoning": "Swing long | ASK_SWEEP W=7.8 21d | Above SMA20, VIX contango | Break below $132 or opposing flow"}}
 ]
 """
 
