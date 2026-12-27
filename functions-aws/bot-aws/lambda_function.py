@@ -34,6 +34,17 @@ except ImportError:
     format_fed_brief = None
     format_flow_brief = None
 
+try:
+    from flow_persistence import (
+        compute_flow_persistence,
+        format_persistence_block,
+        format_persistence_tag,
+    )
+except ImportError:
+    compute_flow_persistence = None
+    format_persistence_block = None
+    format_persistence_tag = None
+
 logger = logging.getLogger()
 logger.setLevel(logging.INFO)
 
@@ -234,6 +245,37 @@ def read_signal(signal_type):
         return json.loads(response["Body"].read().decode("utf-8"))
     except Exception:
         return None
+
+
+def read_recent_flow_signals(window_days=5, current_doc=None):
+    """Read up to the last `window_days` daily flow JSONs from S3 (non-fatal)."""
+    global _s3
+    docs = []
+    if current_doc:
+        docs.append(current_doc)
+    if not S3_SIGNAL_BUCKET:
+        return docs
+    try:
+        if _s3 is None:
+            _s3 = boto3.client("s3")
+        today = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d")
+        today_key = f"flow_signals/{today}.json"
+        resp = _s3.list_objects_v2(Bucket=S3_SIGNAL_BUCKET, Prefix="flow_signals/")
+        keys = sorted(
+            obj["Key"] for obj in (resp.get("Contents") or [])
+            if re.fullmatch(r"flow_signals/\d{4}-\d{2}-\d{2}\.json", obj.get("Key", ""))
+            and obj["Key"] != today_key
+        )
+        need = max(0, int(window_days) - len(docs))
+        for k in keys[-need:] if need > 0 else []:
+            try:
+                obj = _s3.get_object(Bucket=S3_SIGNAL_BUCKET, Key=k)
+                docs.append(json.loads(obj["Body"].read().decode("utf-8")))
+            except Exception:
+                continue
+    except Exception as e:
+        logger.warning(f"[{BOT_NAME}] Could not list recent flow signals (non-fatal): {e}")
+    return docs
 
 
 def _signal_age_minutes(scraped_at):
@@ -1970,6 +2012,18 @@ def _build_signal_context():
                 signal_context += "Top Ticker Structure:\n"
                 signal_context += _fmt_ticker_struct(ordered_stock + ordered_etf)
 
+            persist_map = {}
+            if (
+                "short" not in bot_lower
+                and compute_flow_persistence is not None
+                and format_persistence_block is not None
+            ):
+                recent_docs = read_recent_flow_signals(window_days=5, current_doc=flow_data)
+                persist_map = compute_flow_persistence(recent_docs, window_days=5)
+                p_block = format_persistence_block(persist_map, max_tickers=5 if is_groq else 8)
+                if p_block:
+                    signal_context += p_block
+
             if tape:
                 if leads:
                     signal_context += (
@@ -2015,12 +2069,18 @@ def _build_signal_context():
                         f", EARNINGS in {fr['earnings_days_until']}d"
                         if fr.get("earnings_near") and fr.get("earnings_days_until") is not None else ""
                     )
+                    persist_s = ""
+                    if persist_map and format_persistence_tag is not None:
+                        pinfo = persist_map.get((fr.get("ticker") or "").upper())
+                        ptag = format_persistence_tag(pinfo)
+                        if ptag:
+                            persist_s = f", {ptag}"
                     signal_context += (
                         f"  * {rank_s}W={fr['_w']}/10{alarm_s}{new_s}{age_s} | {ts} | "
                         f"{fr.get('ticker', '?')} {fr.get('type', '?').upper()} ${fr.get('strike', '?')} "
                         f"exp={fr.get('expiry', '?')} ({fr.get('dte', '?')}d{itm_s}{spot_s}) "
                         f"[{exec_t}]{side_s}{side_conf_s}{tag_s}{struct_s}{hedge_s} | trade=${usd:,} ({cts:,}@${px}), "
-                        f"tkPrem%={fr['_pct_tk']}%, vol/OI={fr.get('vol_oi_ratio', 0)}x{poi_s}{dvol_s}{open_s}{earn_s}\n"
+                        f"tkPrem%={fr['_pct_tk']}%, vol/OI={fr.get('vol_oi_ratio', 0)}x{poi_s}{dvol_s}{open_s}{earn_s}{persist_s}\n"
                     )
             if flow_data.get("tavily_flow_intel"):
                 for ti in flow_data["tavily_flow_intel"][:2]:
