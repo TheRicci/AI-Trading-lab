@@ -25,36 +25,50 @@ FLOW_BRIEF_WINDOW_TOL_MIN = 15
 FLOW_BRIEF_MIN_COOLDOWN_MIN = 45
 
 
-def _call_groq_json(prompt, api_key, model=DEFAULT_SPECIALIST_MODEL, timeout=30, max_tokens=900):
+def _call_groq_json(prompt, api_key, model=DEFAULT_SPECIALIST_MODEL, timeout=30, max_tokens=1200):
     if not api_key:
         return None
-    try:
-        resp = requests.post(
-            "https://api.groq.com/openai/v1/chat/completions",
-            headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
-            json={
-                "model": model,
-                "messages": [
-                    {"role": "system", "content": "You are a concise, factual financial research analyst. Return ONLY valid JSON."},
-                    {"role": "user", "content": prompt},
-                ],
-                "response_format": {"type": "json_object"},
-                "temperature": 0.2,
-                "max_tokens": max_tokens,
-            },
-            timeout=timeout,
-        )
-        if not resp.ok:
-            logger.warning(f"[specialists] Groq HTTP {resp.status_code}: {resp.text[:180]}")
+    headers = {"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"}
+    base_messages = [
+        {"role": "system", "content": "You are a concise, factual financial research analyst. Return ONLY valid JSON with all requested keys."},
+        {"role": "user", "content": prompt},
+    ]
+    for use_json_mode in (True, False):
+        body = {
+            "model": model,
+            "messages": base_messages,
+            "temperature": 0.2,
+            "max_tokens": max_tokens,
+        }
+        if use_json_mode:
+            body["response_format"] = {"type": "json_object"}
+        try:
+            resp = requests.post(
+                "https://api.groq.com/openai/v1/chat/completions",
+                headers=headers,
+                json=body,
+                timeout=timeout,
+            )
+            if not resp.ok:
+                logger.warning(
+                    f"[specialists] Groq HTTP {resp.status_code} (json_mode={use_json_mode}): {resp.text[:180]}"
+                )
+                if resp.status_code == 400 and use_json_mode:
+                    continue
+                return None
+            content = resp.json()["choices"][0]["message"].get("content") or ""
+            m = re.search(r"\{.*\}", content, re.DOTALL)
+            if not m:
+                if use_json_mode:
+                    continue
+                return None
+            return json.loads(m.group(0))
+        except Exception as e:
+            logger.warning(f"[specialists] Groq brief call failed (json_mode={use_json_mode}, non-fatal): {e}")
+            if use_json_mode:
+                continue
             return None
-        content = resp.json()["choices"][0]["message"].get("content") or ""
-        m = re.search(r"\{.*\}", content, re.DOTALL)
-        if not m:
-            return None
-        return json.loads(m.group(0))
-    except Exception as e:
-        logger.warning(f"[specialists] Groq brief call failed (non-fatal): {e}")
-        return None
+    return None
 
 
 def should_refresh_flow_brief(existing_brief, now_dt=None, force=False):
@@ -122,7 +136,7 @@ def build_fed_brief(signal, api_key, model=DEFAULT_SPECIALIST_MODEL):
         "}\n\n"
         + "\n".join(parts)
     )
-    data = _call_groq_json(prompt, api_key, model=model, max_tokens=700)
+    data = _call_groq_json(prompt, api_key, model=model, max_tokens=1200)
     if not isinstance(data, dict) or "stance" not in data:
         return None
     data["version"] = "specialist_v1"
@@ -176,7 +190,7 @@ def build_flow_brief(flow_digest, top_leads, macro_context, api_key, model=DEFAU
         "}\n\n"
         + "\n".join(parts)
     )
-    data = _call_groq_json(prompt, api_key, model=model, max_tokens=800)
+    data = _call_groq_json(prompt, api_key, model=model, max_tokens=1200)
     if not isinstance(data, dict) or "directional_candidates" not in data:
         return None
     data["version"] = "specialist_v1"

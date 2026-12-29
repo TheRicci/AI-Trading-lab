@@ -1785,6 +1785,7 @@ def _build_signal_context():
         or "gptoss" in bot_lower
         or "qwen" in (BOT_LLM_MODEL or "").lower()
     )
+    is_qwen = "qwen" in bot_lower or "qwen" in (BOT_LLM_MODEL or "").lower()
     is_conf = "conf" in bot_lower
 
     if "fed" in bot_lower or is_conf:
@@ -1875,7 +1876,7 @@ def _build_signal_context():
             digest = flow_data.get("flow_digest") or []
             if digest:
                 signal_context += "Flow Digest (deterministic grouping; hedge/structure caveats matter):\n"
-                d_cap = 5 if (is_conf and is_groq) else (8 if is_groq else 12)
+                d_cap = 4 if is_qwen else (5 if (is_conf and is_groq) else (8 if is_groq else 12))
                 for dg in digest[:d_cap]:
                     parts = []
                     if dg.get("directional_long_premium_usd"):
@@ -1904,8 +1905,9 @@ def _build_signal_context():
                     if dg.get("spot_price") is not None:
                         extras.append(f"spot=${dg['spot_price']}")
                     signal_context += f"  - {dg.get('ticker', '?')}: " + " ".join(parts) + " | " + " ".join(extras) + "\n"
-                    for note in (dg.get("notes") or [])[:(1 if (is_groq or is_conf) else 2)]:
-                        signal_context += f"      note: {note}\n"
+                    if not is_qwen:
+                        for note in (dg.get("notes") or [])[:(1 if (is_groq or is_conf) else 2)]:
+                            signal_context += f"      note: {note}\n"
 
             all_tf = flow_data.get("ticker_flow") or []
             tf_map = {t.get("ticker"): t for t in all_tf if t.get("ticker")}
@@ -1951,7 +1953,7 @@ def _build_signal_context():
 
             strong_tickers = {r.get("ticker") for r in leads if r["_w"] >= 6.0}
             max_per_tk = 2 if len(strong_tickers) >= 6 else 4
-            tape_cap = 10 if (is_conf and is_groq) else (12 if is_groq else 18)
+            tape_cap = 6 if is_qwen else (10 if (is_conf and is_groq) else (12 if is_groq else 18))
 
             pool = leads if leads else single_whales[:min(4, tape_cap)]
             tape = []
@@ -1995,12 +1997,12 @@ def _build_signal_context():
             if all_tf:
                 stock_tf = [t for t in all_tf if t.get("category") == "single_stock"]
                 etf_tf = [t for t in all_tf if t.get("category") == "index_etf"]
-                s_cap = 8 if (is_groq or is_conf) else 12
-                e_cap = 4 if (is_groq or is_conf) else 6
+                s_cap = 5 if is_qwen else (8 if (is_groq or is_conf) else 12)
+                e_cap = 2 if is_qwen else (4 if (is_groq or is_conf) else 6)
                 tape_stock = [tk for tk in tape_tickers if (tf_map.get(tk) or {}).get("category") != "index_etf"]
                 tape_etf = [tk for tk in tape_tickers if (tf_map.get(tk) or {}).get("category") == "index_etf"]
-                s_cap = min(16, max(s_cap, len(tape_stock)))
-                e_cap = min(8, max(e_cap, len(tape_etf)))
+                s_cap = min(6 if is_qwen else 16, max(s_cap, len(tape_stock)))
+                e_cap = min(3 if is_qwen else 8, max(e_cap, len(tape_etf)))
                 ordered_stock = (
                     [t for t in stock_tf if t.get("ticker") in priority]
                     + [t for t in stock_tf if t.get("ticker") not in priority]
@@ -2020,7 +2022,7 @@ def _build_signal_context():
             ):
                 recent_docs = read_recent_flow_signals(window_days=5, current_doc=flow_data)
                 persist_map = compute_flow_persistence(recent_docs, window_days=5)
-                p_block = format_persistence_block(persist_map, max_tickers=5 if is_groq else 8)
+                p_block = format_persistence_block(persist_map, max_tickers=3 if is_qwen else (5 if is_groq else 8))
                 if p_block:
                     signal_context += p_block
 
@@ -2105,7 +2107,11 @@ def _build_signal_context():
                     [d.get("ticker") for d in (flow_data.get("flow_digest") or []) if d.get("ticker")]
                     + [t.get("ticker") for t in (flow_data.get("ticker_flow") or []) if t.get("ticker")]
                 ))
-            macro_block = format_macro_context(best_macro, is_groq=is_groq, tickers=lead_tickers)
+            macro_block = format_macro_context(
+                best_macro,
+                is_groq=is_groq,
+                tickers=None if is_qwen else lead_tickers,
+            )
             if macro_block:
                 signal_context = macro_block + signal_context
 
@@ -2199,6 +2205,25 @@ Example:
             return _parse_json_decisions(repaired)
         except json.JSONDecodeError:
             raise ValueError(f"Could not parse JSON from LLM: {text}")
+
+
+def _has_direction_contradiction(position, reasoning):
+    """Return a short reason string if an entry's thesis prefix clearly opposes `position`."""
+    pos = (position or "").strip().lower()
+    if pos not in ("long", "short"):
+        return None
+    text = (reasoning or "").strip()
+    if not text:
+        return None
+    first_clause = text.split("|", 1)[0].strip().lower()
+    # Skip exit/cover/close phrasing
+    if re.search(r"\b(exit|close|cover|flat|invalidat)\b", first_clause):
+        return None
+    if pos == "long" and re.match(r"^(?:bearish\b|short\b(?![\s-]*(?:squeeze|covering|term|dte)))", first_clause):
+        return f"position='long' contradicts thesis prefix '{first_clause[:50]}'"
+    if pos == "short" and re.match(r"^(?:bullish\b|long\b(?![\s-]*(?:term|dated)))", first_clause):
+        return f"position='short' contradicts thesis prefix '{first_clause[:50]}'"
+    return None
 
 
 def decide_and_trade(session):
@@ -2327,6 +2352,11 @@ def decide_and_trade(session):
         cash_amount = max(0.0, cash_amount)
 
         reasoning = str(decision.get("reasoning", ""))
+        if cash_amount > 0:
+            contra = _has_direction_contradiction(position, reasoning)
+            if contra:
+                logger.warning(f"[{BOT_NAME}] Skipping {ticker}: {contra}")
+                continue
         price = float(quote.get("c") or 0)
         nav_cache[ticker] = price
 
