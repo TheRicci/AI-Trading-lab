@@ -84,6 +84,7 @@ MAX_LEVERAGE = _env_leverage_cap()
 
 FINNHUB_API_KEY = os.environ.get("FINNHUB_API_KEY")
 GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY")
+GEMINI_BACKUP_API_KEY = os.environ.get("GEMINI_BACKUP_API_KEY")
 GROQ_API_KEY = os.environ.get("GROQ_API_KEY")
 CURRENT_TAVILY_KEY = (
     os.environ.get("TAVILY_API_KEY")
@@ -181,12 +182,20 @@ def call_gemini(prompt: str) -> str:
     and feed results back, iterating until it produces its final JSON. A turn
     budget and a prompt hint encourage it to minimize searches so we stay inside
     the free Tavily monthly quota."""
-    key = (GEMINI_API_KEY or "").strip().strip('"').strip("'")
+    primary_key = (GEMINI_API_KEY or "").strip().strip('"').strip("'")
+    backup_key = (GEMINI_BACKUP_API_KEY or "").strip().strip('"').strip("'")
+    candidate_keys = [k for k in dict.fromkeys([primary_key, backup_key]) if k]
+    if not candidate_keys:
+        raise RuntimeError("GEMINI_API_KEY is not configured.")
+    # Balance load across keys by rotating the starting key per bot & day.
+    if len(candidate_keys) > 1:
+        offset = (hash(BOT_NAME) + datetime.date.today().toordinal()) % len(candidate_keys)
+        candidate_keys = candidate_keys[offset:] + candidate_keys[:offset]
     primary_model = (BOT_LLM_MODEL or "gemini-3.8-flash").strip().strip('"').strip("'")
 
-    # Try primary model first; cascade across full flash models on 404/429/503
+    # Strictly top-to-bottom model hierarchy; try all keys on each model before stepping down.
     candidate_models = [primary_model]
-    for alt in ["gemini-3.8-flash", "gemini-3.5-flash", "gemini-3.6-flash", "gemini-2.5-flash"]:
+    for alt in ["gemini-3.8-flash", "gemini-3.6-flash", "gemini-3.5-flash", "gemini-2.5-flash"]:
         if alt not in candidate_models:
             candidate_models.append(alt)
 
@@ -209,95 +218,98 @@ def call_gemini(prompt: str) -> str:
     ]
 
     for model_idx, model in enumerate(candidate_models):
-        url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={key}"
-        contents = [
-            {
-                "role": "user",
-                "parts": [
-                    {
-                        "text": prompt + "\n\nUse web_search calls to gather live context only when needed. " + "Minimize the number of searches: do as few as you need, then produce your final JSON decision."
-                    }
-                ],
-            }
-        ]
-
-        try:
-            for turn in range(2):
-                body = {
-                    "contents": contents,
-                    "tools": tools,
-                    "generationConfig": {"temperature": 0.7},
-                }
-                response = post_with_retry(url, json=body, timeout=60)
-                if not response.ok:
-                    logging.warning(f"[{BOT_NAME}] Gemini error ({response.status_code}) on '{model}': {response.text[:200]}")
-                    if response.status_code in (404, 429, 503) and model_idx < len(candidate_models) - 1:
-                        # Break out of turn loop to try next candidate model
-                        break
-                    response.raise_for_status()
-
-                data = response.json()
-                candidates = data.get("candidates") or []
-                if not candidates:
-                    break
-                parts = (candidates[0].get("content") or {}).get("parts") or []
-
-                calls = [pt for pt in parts if "functionCall" in pt]
-                if calls:
-                    contents.append(
+        for key_idx, key in enumerate(candidate_keys):
+            has_more = (model_idx < len(candidate_models) - 1) or (key_idx < len(candidate_keys) - 1)
+            req_timeout = 40 if has_more else 60
+            url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={key}"
+            contents = [
+                {
+                    "role": "user",
+                    "parts": [
                         {
-                            "role": "model",
-                            "parts": [dict(call) for call in calls],
+                            "text": prompt + "\n\nUse web_search calls to gather live context only when needed. " + "Minimize the number of searches: do as few as you need, then produce your final JSON decision."
                         }
-                    )
-                    for call in calls:
-                        fc = call["functionCall"]
-                        name = fc.get("name", "")
-                        args = fc.get("args") or {}
-                        query = args.get("query", "") if isinstance(args, dict) else ""
-                        result_str = search_tavily(query) if (name == "web_search" and query) else "No usable query."
+                    ],
+                }
+            ]
+
+            try:
+                response = None
+                for turn in range(2):
+                    body = {
+                        "contents": contents,
+                        "tools": tools,
+                        "generationConfig": {"temperature": 0.7},
+                    }
+                    response = post_with_retry(url, json=body, timeout=req_timeout)
+                    if not response.ok:
+                        logging.warning(f"[{BOT_NAME}] Gemini error ({response.status_code}) on '{model}' key#{key_idx+1}: {response.text[:200]}")
+                        if response.status_code in (404, 429, 503) and has_more:
+                            break
+                        response.raise_for_status()
+
+                    data = response.json()
+                    candidates = data.get("candidates") or []
+                    if not candidates:
+                        break
+                    parts = (candidates[0].get("content") or {}).get("parts") or []
+
+                    calls = [pt for pt in parts if "functionCall" in pt]
+                    if calls:
                         contents.append(
                             {
-                                "role": "user",
-                                "parts": [
-                                    {
-                                        "functionResponse": {
-                                            "name": name,
-                                            "response": {"result": result_str},
-                                        }
-                                    }
-                                ],
+                                "role": "model",
+                                "parts": [dict(call) for call in calls],
                             }
                         )
+                        for call in calls:
+                            fc = call["functionCall"]
+                            name = fc.get("name", "")
+                            args = fc.get("args") or {}
+                            query = args.get("query", "") if isinstance(args, dict) else ""
+                            result_str = search_tavily(query) if (name == "web_search" and query) else "No usable query."
+                            contents.append(
+                                {
+                                    "role": "user",
+                                    "parts": [
+                                        {
+                                            "functionResponse": {
+                                                "name": name,
+                                                "response": {"result": result_str},
+                                            }
+                                        }
+                                    ],
+                                }
+                            )
+                        continue
+
+                    texts = [pt.get("text", "") for pt in parts if "text" in pt]
+                    if texts:
+                        return "\n".join(t.strip() for t in texts if t.strip())
+
+                # Final fallback: request a plain answer.
+                if response is not None and response.ok:
+                    last = {
+                        "contents": contents
+                        + [{"role": "user", "parts": [{"text": "Produce your final JSON decision now without further searching."}]}],
+                        "generationConfig": {"temperature": 0.7},
+                    }
+                    final_resp = post_with_retry(url, json=last, timeout=req_timeout)
+                    if final_resp.ok:
+                        data = final_resp.json()
+                        candidates = data.get("candidates") or []
+                        if candidates:
+                            parts = (candidates[0].get("content") or {}).get("parts") or []
+                            texts = [p.get("text", "") for p in parts if "text" in p]
+                            if texts:
+                                return "\n".join(t.strip() for t in texts if t.strip())
+            except Exception as e:
+                if has_more:
+                    logging.warning(f"[{BOT_NAME}] {model} key#{key_idx+1} failed ({e}), falling back...")
                     continue
+                raise
 
-                texts = [pt.get("text", "") for pt in parts if "text" in pt]
-                if texts:
-                    return "\n".join(t.strip() for t in texts if t.strip())
-
-            # Final fallback: request a plain answer.
-            if response.ok:
-                last = {
-                    "contents": contents
-                    + [{"role": "user", "parts": [{"text": "Produce your final JSON decision now without further searching."}]}],
-                    "generationConfig": {"temperature": 0.7},
-                }
-                final_resp = post_with_retry(url, json=last, timeout=60)
-                if final_resp.ok:
-                    data = final_resp.json()
-                    candidates = data.get("candidates") or []
-                    if candidates:
-                        parts = (candidates[0].get("content") or {}).get("parts") or []
-                        texts = [p.get("text", "") for p in parts if "text" in p]
-                        if texts:
-                            return "\n".join(t.strip() for t in texts if t.strip())
-        except Exception as e:
-            if model_idx < len(candidate_models) - 1:
-                logging.warning(f"[{BOT_NAME}] Model {model} failed ({e}), falling back to {candidate_models[model_idx + 1]}...")
-                continue
-            raise
-
-    raise RuntimeError(f"Gemini Tavily could not obtain final decision from any candidate models: {candidate_models}")
+    raise RuntimeError(f"Gemini Tavily could not obtain final decision from any model/key: {candidate_models}")
 
 
 def call_openai_compatible(base_url: str, api_key: str, prompt: str) -> str:

@@ -29,6 +29,7 @@ resource "azurerm_linux_function_app" "analysis_report" {
     "FUNCTIONS_WORKER_RUNTIME" = "python"
     "FINNHUB_API_KEY"          = var.finnhub_api_key
     "GEMINI_API_KEY"           = var.gemini_api_key
+    "GEMINI_BACKUP_API_KEY"    = var.gemini_backup_api_key
     "GROQ_API_KEY"             = var.groq_api_key
     "TAVILY_RESEARCH_API_KEY"  = var.tavily_research_api_key
     "COSMOS_ENDPOINT"          = azurerm_cosmosdb_account.main.endpoint

@@ -27,6 +27,13 @@ variable "gemini_api_key" {
   sensitive   = true
 }
 
+variable "gemini_backup_api_key" {
+  description = "Optional secondary Gemini API key from a separate GCP project for load-balancing & 429/503 failover"
+  type        = string
+  sensitive   = true
+  default     = ""
+}
+
 variable "groq_api_key" {
   description = "API key from console.groq.com -- powers both the GPT-OSS and Meta Llama bots"
   type        = string

@@ -15,6 +15,7 @@ app = func.FunctionApp(http_auth_level=func.AuthLevel.ANONYMOUS)
 
 FINNHUB_API_KEY = os.environ.get("FINNHUB_API_KEY")
 GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY")
+GEMINI_BACKUP_API_KEY = os.environ.get("GEMINI_BACKUP_API_KEY")
 GEMINI_MODEL = os.environ.get("GEMINI_MODEL", "gemini-3.6-flash")
 GROQ_API_KEY = os.environ.get("GROQ_API_KEY")
 GROQ_MODEL = os.environ.get("GROQ_MODEL", "openai/gpt-oss-120b")
@@ -318,12 +319,16 @@ def call_gemini(model: str, prompt: str) -> str:
         response = post_with_retry(url, json=body, timeout=120)
         if not response.ok:
             logging.error(f"Gemini API error ({response.status_code}) for model '{model}': {response.text}")
-            fallback_models = ["gemini-3.8-flash", "gemini-3.5-flash", "gemini-3.6-flash", "gemini-2.5-flash"]
+            backup_key = (GEMINI_BACKUP_API_KEY or "").strip().strip('"').strip("'")
+            fb_keys = [k for k in dict.fromkeys([backup_key, key]) if k]
+            fallback_models = ["gemini-3.8-flash", "gemini-3.6-flash", "gemini-3.5-flash", "gemini-2.5-flash"]
             for fb_model in fallback_models:
-                if fb_model != model:
-                    logging.info(f"Attempting fallback to '{fb_model}'...")
-                    fallback_url = f"https://generativelanguage.googleapis.com/v1beta/models/{fb_model}:generateContent?key={key}"
-                    fallback_resp = post_with_retry(fallback_url, json=body, timeout=90)
+                for k_idx, fb_key in enumerate(fb_keys):
+                    if fb_model == model and fb_key == key:
+                        continue
+                    logging.info(f"Attempting fallback to '{fb_model}' key#{k_idx+1}...")
+                    fallback_url = f"https://generativelanguage.googleapis.com/v1beta/models/{fb_model}:generateContent?key={fb_key}"
+                    fallback_resp = post_with_retry(fallback_url, json=body, timeout=60)
                     if fallback_resp.ok:
                         fallback_cand = (fallback_resp.json().get("candidates") or [{}])[0]
                         fallback_parts = fallback_cand.get("content", {}).get("parts", [])
