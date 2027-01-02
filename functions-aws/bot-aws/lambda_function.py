@@ -933,14 +933,26 @@ def call_groq_with_tavily(prompt, max_turns=3):
         {"role": "user", "content": prompt},
     ]
 
+    def _compact_for_413(base_prompt):
+        head = base_prompt[:9200]
+        return [
+            {"role": "system", "content": "Return ONLY a valid JSON array of trading decisions starting with [ and ending with ]. No prose or tools."},
+            {"role": "user", "content": head + "\n\n[Prompt compacted due to size limit.] Output ONLY your final JSON array now."},
+        ]
+
     for turn in range(max_turns):
         # Guard against >8k TPM 413 errors by stopping extra tool loops if context grew large
-        if turn > 0 and sum(len(json.dumps(m)) for m in messages) > 20_000:
+        if turn > 0 and sum(len(json.dumps(m)) for m in messages) > 14_000:
+            logger.info(f"[{BOT_NAME}] Stopping Groq tool loop at turn={turn} to avoid HTTP 413.")
             break
         body = {"model": BOT_LLM_MODEL, "messages": messages, "tools": tools,
                 "tool_choice": "auto", "temperature": 0.7}
         response = post_with_retry(url, headers=headers, json_body=body, timeout=60)
         if not response.ok:
+            if response.status_code == 413:
+                logger.warning(f"[{BOT_NAME}] Groq HTTP 413 on turn={turn}; retrying compacted without tools.")
+                messages = _compact_for_413(prompt)
+                break
             err_code = ""
             failed_gen = ""
             try:
@@ -956,7 +968,7 @@ def call_groq_with_tavily(prompt, max_turns=3):
                 if text_calls:
                     logger.warning(f"[{BOT_NAME}] Groq tool_use_failed recovered via text extraction: {text_calls}")
                     for fn_name, fn_args in text_calls:
-                        result_str = _run_tool(fn_name, fn_args)
+                        result_str = _run_tool(fn_name, fn_args)[:1200]
                         messages.append({
                             "role": "user",
                             "content": f"Tool results ({fn_name}):\n{result_str}\n\nNow produce your final JSON decision without calling tools."
@@ -978,7 +990,7 @@ def call_groq_with_tavily(prompt, max_turns=3):
                 logger.info(f"[{BOT_NAME}] Text-encoded tool calls: {text_calls}")
                 messages.append({"role": "assistant", "content": content})
                 for fn_name, fn_args in text_calls:
-                    result_str = _run_tool(fn_name, fn_args)
+                    result_str = _run_tool(fn_name, fn_args)[:1200]
                     messages.append({
                         "role": "user",
                         "content": f"Tool results ({fn_name}):\n{result_str}\n\nPlease formulate your portfolio decisions now."
@@ -997,7 +1009,7 @@ def call_groq_with_tavily(prompt, max_turns=3):
                 func_args = json.loads(func_args_str)
             except Exception:
                 func_args = {}
-            result_str = _run_tool(func_name, func_args)
+            result_str = _run_tool(func_name, func_args)[:1200]
             messages.append({"role": "tool", "tool_call_id": tool_call["id"], "content": result_str})
 
         if turn >= max_turns - 2:
@@ -1016,8 +1028,12 @@ def call_groq_with_tavily(prompt, max_turns=3):
                 return failed_gen
         except Exception:
             pass
-        body_no_tools = {"model": BOT_LLM_MODEL, "messages": messages, "temperature": 0.7}
+        fallback_msgs = _compact_for_413(prompt) if response.status_code == 413 else messages
+        body_no_tools = {"model": BOT_LLM_MODEL, "messages": fallback_msgs, "temperature": 0.7}
         response = post_with_retry(url, headers=headers, json_body=body_no_tools, timeout=60)
+        if not response.ok and response.status_code == 413:
+            body_no_tools = {"model": BOT_LLM_MODEL, "messages": _compact_for_413(prompt), "temperature": 0.5}
+            response = post_with_retry(url, headers=headers, json_body=body_no_tools, timeout=60)
 
     if response.ok:
         choice = response.json()["choices"][0]
@@ -1666,7 +1682,7 @@ def _execute_ticker_decision(
             leverage=leverage,
             shares=reduced_abs,
             price=price,
-            reasoning=reasoning,
+            reasoning=f"Partial reduce ({cur_abs}→{rem_abs} sh): {reasoning}",
             session=session,
             session_id=session_id,
             nav_after=_snap_nav(),

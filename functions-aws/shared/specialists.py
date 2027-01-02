@@ -124,7 +124,7 @@ def build_fed_brief(signal, api_key, model=DEFAULT_SPECIALIST_MODEL):
     prompt = (
         "Analyze ONLY the Federal Reserve data below. Do NOT invent numbers or events.\n"
         "Focus on incremental FORWARD policy surprise (future rate path + QE/QT) vs what rates already price in.\n"
-        "Return ONLY valid JSON with this exact schema:\n"
+        "Return ONLY valid JSON with ALL keys present (use [] if none, \"\" if not applicable):\n"
         "{\n"
         '  "stance": "hawkish_surprise" | "dovish_surprise" | "priced_in" | "mixed",\n'
         '  "surprise_score": int (-5 to +5, 0 if priced in),\n'
@@ -139,6 +139,11 @@ def build_fed_brief(signal, api_key, model=DEFAULT_SPECIALIST_MODEL):
     data = _call_groq_json(prompt, api_key, model=model, max_tokens=1200)
     if not isinstance(data, dict) or "stance" not in data:
         return None
+    data.setdefault("priced_in_assessment", "")
+    data.setdefault("new_vs_repeated", [])
+    data.setdefault("conflicts", [])
+    data.setdefault("invalidation", "")
+    data.setdefault("must_see_raw", [])
     data["version"] = "specialist_v1"
     data["model"] = model
     data["generated_at"] = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -179,7 +184,7 @@ def build_flow_brief(flow_digest, top_leads, macro_context, api_key, model=DEFAU
     prompt = (
         "Analyze ONLY the options flow data below. Do NOT invent prints, strikes, or prices.\n"
         "Highlight multi-expiry accumulation, cross-ticker rotation, hedges/overwrites to ignore, and trend/earnings conflicts.\n"
-        "Return ONLY valid JSON with this exact schema:\n"
+        "Return ONLY valid JSON with ALL keys present (use [] if none, \"\" if not applicable):\n"
         "{\n"
         '  "directional_candidates": [{"ticker": "SYM", "direction": "long"|"short", "conviction": "high"|"med"|"low", "why": "<=16 words"}],\n'
         '  "hedges_or_noise": ["up to 3 short items"],\n'
@@ -193,6 +198,11 @@ def build_flow_brief(flow_digest, top_leads, macro_context, api_key, model=DEFAU
     data = _call_groq_json(prompt, api_key, model=model, max_tokens=1200)
     if not isinstance(data, dict) or "directional_candidates" not in data:
         return None
+    data.setdefault("hedges_or_noise", [])
+    data.setdefault("multi_expiry_notes", [])
+    data.setdefault("conflicts", [])
+    data.setdefault("invalidation", "")
+    data.setdefault("must_see_raw", [])
     data["version"] = "specialist_v1"
     data["model"] = model
     data["generated_at"] = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")

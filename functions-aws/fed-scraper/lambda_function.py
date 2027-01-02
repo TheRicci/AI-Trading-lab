@@ -197,7 +197,7 @@ def scrape_fed_rss():
             if dt and (now - dt) > timedelta(days=14):
                 continue
             speaker = _identify_speaker(f"{title} {desc}")
-            excerpt = _fetch_speech_excerpt(link) if (dt and (now - dt) <= timedelta(days=5) and len(speeches) < 3) else ""
+            excerpt = _fetch_speech_excerpt(link) if (dt and (now - dt) <= timedelta(days=14) and len(speeches) < 4) else ""
             speeches.append({
                 "speaker": speaker or "Unknown",
                 "title": title,
@@ -210,17 +210,21 @@ def scrape_fed_rss():
         logger.error(f"Failed to parse Fed speeches RSS: {e}")
 
     try:
+        fomc_count = 0
         for title, pub_date, link, _ in _parse_rss_items(
             "https://www.federalreserve.gov/feeds/press_monetary.xml"
         )[:10]:
             dt = _parse_pub_dt(pub_date)
             if dt and (now - dt) > timedelta(days=21):
                 continue
+            excerpt = _fetch_speech_excerpt(link) if fomc_count < 2 else ""
+            fomc_count += 1
             speeches.append({
                 "speaker": "FOMC",
                 "title": title,
                 "date": pub_date,
                 "url": link,
+                "excerpt": excerpt,
                 "source": "federalreserve.gov/feeds/press_monetary.xml",
             })
     except Exception as e:
